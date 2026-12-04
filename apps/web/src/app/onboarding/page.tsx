@@ -1,5 +1,7 @@
 "use client";
 
+import { Brand, SiteHeader } from "../../components/Brand";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { useEffect, useState, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type {
@@ -27,7 +29,6 @@ import {
   ChevronRight,
   ChevronDown,
   ChevronUp,
-  Sparkles,
   Loader2,
   RefreshCw,
   AlertCircle,
@@ -334,24 +335,15 @@ function OnboardingWizard() {
   }
 
   const stepsMeta = [
-    { num: 1 as Step, title: "Architecture" },
+    { num: 1 as Step, title: "Overview" },
     { num: 2 as Step, title: "GitHub App" },
     { num: 3 as Step, title: "Credentials" },
   ];
 
   return (
-    <div suppressHydrationWarning className="flex min-h-screen w-full flex-col justify-between bg-[#07080a] text-zinc-100 selection:bg-blue-500/20 selection:text-blue-300">
-      {/* Top Header */}
-      <header className="flex h-14 w-full items-center justify-between border-b border-zinc-900 px-6 sm:px-10">
-        <div className="flex items-center gap-2.5">
-          <img src="/logo.svg" alt="Cloud Worker" className="h-7 w-7 rounded-lg shadow-xs" />
-          <span className="text-sm font-semibold tracking-tight text-zinc-100">
-            Cloud Worker
-          </span>
-          <span className="text-xs text-zinc-500 font-mono pl-2">
-            First-time setup
-          </span>
-        </div>
+    <div suppressHydrationWarning className="flex min-h-dvh w-full flex-col bg-background text-zinc-100">
+      <SiteHeader>
+        <Brand />
 
         {currentUser && (
           <div className="flex items-center gap-2 text-xs text-zinc-400">
@@ -359,12 +351,12 @@ function OnboardingWizard() {
             <span className="font-mono text-zinc-200">{currentUser.username}</span>
           </div>
         )}
-      </header>
+      </SiteHeader>
 
       {/* Main Wizard Container */}
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-8 sm:px-6">
+      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-8 sm:px-6 sm:py-12">
         {/* Step Progress Bar */}
-        <nav aria-label="Walkthrough progress" className="mb-8">
+        <nav aria-label="Setup progress" className="mb-8">
           <ol className="grid grid-cols-3 gap-2 border-b border-zinc-900 pb-4">
             {stepsMeta.map((s) => {
               const isActive = s.num === currentStep;
@@ -377,6 +369,7 @@ function OnboardingWizard() {
                       if (isPast) goToStep(s.num);
                     }}
                     disabled={!isPast}
+                    aria-current={isActive ? "step" : undefined}
                     className={`flex items-center gap-2 text-left transition-colors ${
                       isPast ? "cursor-pointer hover:text-zinc-200" : "cursor-default"
                     }`}
@@ -393,7 +386,7 @@ function OnboardingWizard() {
                       {isPast ? <Check className="h-3.5 w-3.5" /> : s.num}
                     </span>
                     <span
-                      className={`text-xs font-medium hidden sm:inline ${
+                      className={`text-xs font-medium ${
                         isActive
                           ? "text-zinc-100"
                           : isPast
@@ -414,18 +407,18 @@ function OnboardingWizard() {
         {currentStep === 1 && (
           <div className="space-y-6">
             <div className="space-y-1.5">
-              <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-                Execution Architecture
+              <h1 className="text-3xl font-semibold tracking-[-0.04em] text-zinc-100">
+                Set up your workspace
               </h1>
               <p className="text-xs text-zinc-400 max-w-xl">
-                Tasks run inside dedicated Linux microVMs with real terminal execution and live streaming.
+                Connect a GitHub repository and an agent to start running tasks.
               </p>
             </div>
 
             {/* Architecture pipeline cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-              <div className="rounded-xl border border-[#1e202a] bg-[#0c0d12] p-4 space-y-2.5">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-blue-500/20 bg-blue-500/10 text-blue-400">
+            <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-line bg-line md:grid-cols-3">
+              <div className="bg-panel p-4 space-y-2.5">
+                <div className="flex size-7 items-center text-accent">
                   <Server className="h-3.5 w-3.5" />
                 </div>
                 <div>
@@ -438,8 +431,8 @@ function OnboardingWizard() {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[#1e202a] bg-[#0c0d12] p-4 space-y-2.5">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-blue-500/20 bg-blue-500/10 text-blue-400">
+              <div className="bg-panel p-4 space-y-2.5">
+                <div className="flex size-7 items-center text-accent">
                   <Terminal className="h-3.5 w-3.5" />
                 </div>
                 <div>
@@ -452,8 +445,8 @@ function OnboardingWizard() {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[#1e202a] bg-[#0c0d12] p-4 space-y-2.5">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-blue-500/20 bg-blue-500/10 text-blue-400">
+              <div className="bg-panel p-4 space-y-2.5">
+                <div className="flex size-7 items-center text-accent">
                   <GitPullRequest className="h-3.5 w-3.5" />
                 </div>
                 <div>
@@ -471,7 +464,7 @@ function OnboardingWizard() {
               <button
                 type="button"
                 onClick={() => goToStep(2)}
-                className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 cursor-pointer shadow-xs shadow-blue-500/20"
+                className="cw-button cw-button-primary"
               >
                 <span>Continue to GitHub setup</span>
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -594,7 +587,7 @@ function OnboardingWizard() {
                 <button
                   type="button"
                   onClick={() => goToStep(3)}
-                  className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 cursor-pointer shadow-xs shadow-blue-500/20"
+                  className="cw-button cw-button-primary"
                 >
                   <span>Continue to agent credentials</span>
                   <ChevronRight className="h-3.5 w-3.5" />
@@ -636,7 +629,8 @@ function OnboardingWizard() {
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-semibold text-zinc-100">
+                    <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                      <ProviderIcon provider="codex" size={20} />
                       OpenAI Codex CLI
                     </span>
                     {selectedProvider === "codex" && (
@@ -658,7 +652,8 @@ function OnboardingWizard() {
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-semibold text-zinc-100">
+                    <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                      <ProviderIcon provider="claude" size={20} />
                       Claude Code CLI
                     </span>
                     {selectedProvider === "claude" && (
@@ -922,7 +917,7 @@ function OnboardingWizard() {
                   <button
                     type="submit"
                     disabled={savingCredentials || !credentialValue.trim()}
-                    className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 cursor-pointer disabled:opacity-50 shadow-xs shadow-blue-500/20"
+                    className="cw-button cw-button-primary"
                   >
                     {savingCredentials ? (
                       <>
@@ -931,7 +926,7 @@ function OnboardingWizard() {
                       </>
                     ) : (
                       <>
-                        <span>Finish and enter dashboard</span>
+                        <span>Save and open workspace</span>
                         <Check className="h-3.5 w-3.5" />
                       </>
                     )}
@@ -943,10 +938,6 @@ function OnboardingWizard() {
         )}
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-zinc-900 px-6 py-4 text-center text-xs text-zinc-600">
-        Cloud Worker. Autonomous agent control plane and in-microVM subscription harness.
-      </footer>
     </div>
   );
 }

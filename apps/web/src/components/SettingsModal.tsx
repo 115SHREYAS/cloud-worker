@@ -19,15 +19,14 @@ import {
   Loader2,
   Copy,
   ExternalLink,
-  Sparkles,
   LogOut,
   User,
   Cpu,
   Globe,
-  Terminal,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
+import { ProviderIcon } from "./ProviderIcon";
 
 type Provider = "codex" | "claude";
 type SettingsTab = "account" | "inference";
@@ -78,14 +77,24 @@ const PROVIDER_META: Record<
   },
 };
 
+async function loadProviderStatuses(): Promise<Record<Provider, StatusInfo>> {
+  const [codex, claude] = await Promise.all([
+    fetchAuthStatus("codex").catch((): StatusInfo => ({ configured: false })),
+    fetchAuthStatus("claude").catch((): StatusInfo => ({ configured: false })),
+  ]);
+  return {
+    codex: { configured: codex.configured, authMode: codex.authMode },
+    claude: { configured: claude.configured, authMode: claude.authMode },
+  };
+}
+
 interface SettingsModalProps {
-  isOpen: boolean;
   onClose: () => void;
   currentUser: UserPublicProfile | null;
   onSignOut: () => Promise<void>;
 }
 
-export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: SettingsModalProps) {
+export function SettingsModal({ onClose, currentUser, onSignOut }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>("account");
   const [statuses, setStatuses] = useState<Record<Provider, StatusInfo | null>>({
     codex: null,
@@ -101,55 +110,27 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
   const [copiedCode, setCopiedCode] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const refreshStatus = async () => {
-    const [codex, claude] = await Promise.all([
-      fetchAuthStatus("codex").catch((): StatusInfo => ({ configured: false })),
-      fetchAuthStatus("claude").catch((): StatusInfo => ({ configured: false })),
-    ]);
-    setStatuses({
-      codex: { configured: codex.configured, authMode: codex.authMode },
-      claude: { configured: claude.configured, authMode: claude.authMode },
-    });
-  };
-
   useEffect(() => {
-    if (!isOpen) return;
-
+    const dialog = dialogRef.current;
     let ignore = false;
-    setTab("account");
-    setSuccessMsg(null);
-    setErrorMsg(null);
-    setConnectingProvider(null);
-    setActiveFlow(null);
-    setApiKey("");
-    setManualCred("");
-    setShowManualPaste(false);
+    dialog?.showModal();
 
-    refreshStatus().catch(() => {
-      if (!ignore) {
-        setStatuses({
-          codex: { configured: false },
-          claude: { configured: false },
-        });
-      }
+    loadProviderStatuses().then((statuses) => {
+      if (!ignore) setStatuses(statuses);
     });
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
 
     return () => {
       ignore = true;
-      window.removeEventListener("keydown", handleKeyDown);
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-      }
+      dialog?.close();
     };
-  }, [isOpen, onClose]);
+  }, []);
+
+  const refreshStatus = async () => {
+    setStatuses(await loadProviderStatuses());
+  };
 
   // Poll the active provider login flow until it settles.
   useEffect(() => {
@@ -188,8 +169,6 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
       }
     };
   }, [activeFlow]);
-
-  if (!isOpen) return null;
 
   const handleCopy = (text: string, isCode = false) => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -511,17 +490,15 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
 
     return (
       <div key={prov} className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex items-center justify-center w-8 h-8 rounded-lg bg-zinc-800 text-zinc-300 border border-zinc-700/60 shrink-0">
-              <Terminal className="w-4 h-4" />
-            </span>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <ProviderIcon provider={prov} size={24} />
             <div className="min-w-0">
               <p className="text-sm font-semibold text-zinc-100 truncate">{meta.name}</p>
-              <p className="text-[11px] text-zinc-400 truncate">{meta.tagline}</p>
+              <p className="text-xs leading-relaxed text-zinc-400">{meta.tagline}</p>
             </div>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">
             {statusChip(prov)}
             <button
               type="button"
@@ -543,16 +520,19 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-modal-title"
-        className="w-full max-w-3xl max-h-[92vh] flex bg-zinc-950 border border-zinc-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
-      >
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="settings-modal-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className="m-auto max-h-none w-[calc(100%-1.5rem)] max-w-3xl overflow-hidden rounded-xl border border-line bg-background p-0 text-foreground shadow-xl backdrop:bg-black/70"
+    >
+      <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col sm:max-h-[90dvh] sm:flex-row">
         {/* Tab rail */}
-        <aside className="w-44 shrink-0 border-r border-zinc-800 bg-zinc-900/40 flex flex-col">
-          <div className="flex items-center justify-between px-4 py-4 border-b border-zinc-800">
+        <aside className="flex shrink-0 flex-col border-b border-line bg-panel sm:w-44 sm:border-r sm:border-b-0">
+          <div className="flex items-center justify-between px-4 py-3 sm:border-b sm:border-line">
             <div className="flex items-center gap-2">
               <span className="flex items-center justify-center w-7 h-7 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20">
                 <KeyRound className="w-4 h-4" />
@@ -571,10 +551,11 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
             </button>
           </div>
 
-          <nav className="p-2 space-y-1">
+          <nav aria-label="Settings sections" className="flex gap-1 p-2 sm:flex-col">
             <button
               type="button"
               onClick={() => setTab("account")}
+              aria-pressed={tab === "account"}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 tab === "account"
                   ? "bg-zinc-800 text-zinc-100"
@@ -587,6 +568,7 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
             <button
               type="button"
               onClick={() => setTab("inference")}
+              aria-pressed={tab === "inference"}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 tab === "inference"
                   ? "bg-zinc-800 text-zinc-100"
@@ -600,7 +582,7 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
         </aside>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto max-h-[92vh]">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           {tab === "account" ? (
             <div className="p-5 sm:p-6 space-y-4">
               <div>
@@ -674,6 +656,6 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

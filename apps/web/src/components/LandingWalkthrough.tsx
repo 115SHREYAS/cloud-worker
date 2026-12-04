@@ -1,124 +1,164 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import {
-  Terminal,
-  Shield,
-  GitPullRequest,
+  ArrowRight, Check, FileDiff, FolderGit2, GitBranch, GitPullRequest,
+  MessageSquare, Server, Terminal,
 } from "lucide-react";
+import { Brand, GitHubLogo, SiteHeader } from "./Brand";
+import { ProviderIcon } from "./ProviderIcon";
 
-function GitHubLogo({ className = "w-4 h-4" }: { className?: string }) {
+const previewViews = [
+  { id: "activity", label: "Activity", icon: MessageSquare },
+  { id: "terminal", label: "Terminal", icon: Terminal },
+  { id: "changes", label: "Changes", icon: FileDiff },
+] satisfies { id: string; label: string; icon: typeof Terminal }[];
+
+function WorkspacePreview() {
+  const [view, setView] = useState("activity");
+
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
-      />
-    </svg>
+    <figure className="landing-preview" aria-label="Example Cloud Worker session">
+      <div className="landing-preview-title">
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <FolderGit2 size={15} className="shrink-0 text-accent" />
+          <span className="truncate">storefront</span>
+          <span className="text-zinc-600">/</span>
+          <span className="truncate font-medium text-zinc-100">Fix checkout retry</span>
+        </span>
+        <span className="hidden items-center gap-1.5 font-mono text-xs text-zinc-400 sm:inline-flex">
+          <GitBranch size={13} /> main
+        </span>
+      </div>
+
+      <div className="landing-preview-layout">
+        <aside className="landing-preview-rail">
+          <div className="mb-4 flex items-center gap-2 text-zinc-300"><FolderGit2 size={14} /> storefront</div>
+          <div className="rounded-md bg-elevated px-2.5 py-2 text-zinc-100">Fix checkout retry</div>
+          <div className="px-2.5 py-2 text-zinc-500">Update product filters</div>
+        </aside>
+
+        <div className="min-w-0">
+          <div className="landing-preview-tabs" aria-label="Preview views">
+            {previewViews.map(({ id, label, icon: Icon }) => (
+              <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>
+                <Icon size={14} />
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="landing-preview-content" aria-live="polite">
+            {view === "activity" && (
+              <>
+                <p className="ml-auto max-w-fit rounded-xl bg-elevated px-4 py-3 text-sm leading-relaxed text-zinc-100">
+                  Fix the retry path when checkout times out.
+                </p>
+                <div className="mt-5 flex items-start gap-2.5">
+                  <ProviderIcon provider="codex" size={22} />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">OpenAI Codex</p>
+                    <p className="mt-1 text-sm leading-relaxed text-zinc-400">
+                      The retry now keeps the original request ID. I added a regression test for the timeout path.
+                    </p>
+                  </div>
+                </div>
+                <div className="landing-preview-result">
+                  <span><Check size={15} /> Tests passed</span>
+                  <span><GitPullRequest size={15} /> Pull request ready</span>
+                </div>
+              </>
+            )}
+            {view === "terminal" && (
+              <div className="rounded-lg border border-line bg-background p-4 font-mono text-xs leading-7 text-zinc-300">
+                <p className="text-accent">$ pnpm test checkout</p>
+                <p><span className="text-emerald-300">✓</span> retries after a timeout</p>
+                <p><span className="text-emerald-300">✓</span> reuses the original request ID</p>
+                <p className="mt-3 text-zinc-400">2 tests passed</p>
+              </div>
+            )}
+            {view === "changes" && (
+              <div className="overflow-auto rounded-lg border border-line bg-background font-mono text-xs leading-7">
+                <p className="border-b border-line px-4 py-1.5 text-zinc-400">src/checkout/retry.ts</p>
+                <pre className="bg-rose-950/35 px-4 text-rose-300">- return submit(order);</pre>
+                <pre className="bg-emerald-950/35 px-4 text-emerald-300">+ return submit(order, &#123; requestId &#125;);</pre>
+              </div>
+            )}
+          </div>
+          <div className="landing-preview-status">
+            <span><Server size={13} /> Linux sandbox</span>
+            <span>Example session</span>
+          </div>
+        </div>
+      </div>
+    </figure>
   );
 }
 
+const workflow = [
+  { icon: FolderGit2, title: "Pick a repository", description: "Connect GitHub and choose the branch your agent should start from." },
+  { icon: Terminal, title: "Start a task", description: "Send a prompt to Codex or Claude Code. Follow its terminal output and queue instructions as it works." },
+  { icon: GitPullRequest, title: "Review the diff", description: "Inspect the changes in Cloud Worker and open the pull request on GitHub for review." },
+];
+
 export function LandingWalkthrough() {
   return (
-    <div className="flex min-h-screen w-full flex-col justify-between bg-black text-zinc-100 font-sans selection:bg-blue-500/20 selection:text-blue-300">
-      {/* Top Header */}
-      <header className="flex h-16 w-full items-center justify-between border-b border-zinc-900 px-6 sm:px-12">
-        <div className="flex items-center gap-2.5">
-          <img src="/logo.svg" alt="Cloud Worker" className="h-8 w-8 rounded-lg shadow-xs" />
-          <span className="text-sm font-semibold tracking-tight text-zinc-100">
-            Cloud Worker
-          </span>
-        </div>
+    <div className="landing-page">
+      <SiteHeader>
+        <Brand href="/" />
+        <nav aria-label="Main navigation" className="flex items-center gap-5 sm:gap-8">
+          <a href="#workflow" className="hidden text-sm text-zinc-400 hover:text-zinc-100 sm:inline">How it works</a>
+          <Link href="/login" className="cw-button cw-button-secondary">Sign in</Link>
+        </nav>
+      </SiteHeader>
 
-        <Link
-          href="/login"
-          className="rounded-lg border border-zinc-800 bg-zinc-900/60 px-3.5 py-1.5 text-xs font-medium text-zinc-300 hover:border-zinc-700 hover:bg-zinc-800 hover:text-zinc-100 transition-colors"
-        >
-          Sign in
-        </Link>
-      </header>
-
-      {/* Main Single-View Hero */}
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-        {/* Status Pill */}
-        <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900/60 px-3 py-1 text-xs text-zinc-300 mb-6">
-          <span className="h-1.5 w-1.5 rounded-full bg-blue-400 animate-pulse" />
-          <span>Firecracker microVM sandboxes</span>
-        </div>
-
-        {/* Heading */}
-        <h1 className="text-4xl sm:text-6xl font-semibold tracking-tight text-zinc-100 leading-[1.15] max-w-3xl">
-          Autonomous coding agents in isolated cloud sandboxes.
-        </h1>
-
-        {/* Description */}
-        <p className="mt-5 max-w-2xl text-sm sm:text-base text-zinc-400 leading-relaxed">
-          Cloud Worker runs Claude Code and OpenAI Codex headlessly inside disposable
-          Linux microVMs. Watch live terminal output, inspect code diffs in real time, and
-          receive pull requests on your repositories.
-        </p>
-
-        {/* Centralized Login and Signup Actions */}
-        <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3 w-full sm:w-auto">
-          <a
-            href="/api/auth/github"
-            className="flex w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl bg-blue-600 px-6 py-3 text-xs sm:text-sm font-semibold text-white transition-colors hover:bg-blue-500 shadow-sm"
-          >
-            <GitHubLogo className="h-4 w-4" />
-            <span>Sign up with GitHub</span>
-          </a>
-
-          <Link
-            href="/login"
-            className="flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 px-6 py-3 text-xs sm:text-sm font-medium text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
-          >
-            <span>Log in</span>
-          </Link>
-        </div>
-
-        <p className="mt-3 text-xs text-zinc-500">
-          Connect with GitHub to manage repositories and run tasks.
-        </p>
-
-        {/* 3 Core Highlights */}
-        <div className="mt-12 grid grid-cols-1 sm:grid-cols-3 gap-3 w-full max-w-2xl text-left">
-          <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-1">
-            <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
-              <Terminal className="h-3.5 w-3.5 text-blue-400" />
-              <span>Full bash sandbox</span>
-            </div>
-            <p className="text-[11px] text-zinc-500 leading-normal">
-              Ephemeral Linux microVM booted in 2 seconds per task.
+      <main>
+        <section className="landing-wrap landing-hero" aria-labelledby="landing-title">
+          <div className="landing-hero-copy">
+            <h1 id="landing-title">Run your coding agents in the cloud.</h1>
+            <p>
+              Give Codex or Claude Code a GitHub task, watch it work in an isolated
+              Linux sandbox, and review the changes before you merge.
             </p>
+            <a href="/api/auth/github" className="cw-button cw-button-primary">
+              <GitHubLogo className="size-4" />
+              Get started with GitHub
+              <ArrowRight size={16} />
+            </a>
           </div>
+          <WorkspacePreview />
+        </section>
 
-          <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-1">
-            <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
-              <Shield className="h-3.5 w-3.5 text-blue-400" />
-              <span>Blocked egress</span>
-            </div>
-            <p className="text-[11px] text-zinc-500 leading-normal">
-              Cloud metadata and internal IP access restricted by firewall.
-            </p>
+        <section className="landing-wrap landing-providers" aria-labelledby="providers-title">
+          <div>
+            <h2 id="providers-title">Use the account you already have</h2>
+            <p>Connect your existing subscription or bring your own API key.</p>
           </div>
+          <ul>
+            <li><ProviderIcon provider="codex" size={22} /> OpenAI Codex</li>
+            <li><ProviderIcon provider="claude" size={22} /> Claude Code</li>
+          </ul>
+        </section>
 
-          <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-3.5 space-y-1">
-            <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
-              <GitPullRequest className="h-3.5 w-3.5 text-blue-400" />
-              <span>Automated PRs</span>
-            </div>
-            <p className="text-[11px] text-zinc-500 leading-normal">
-              Agents push branch commits and open pull requests.
-            </p>
-          </div>
-        </div>
+        <section id="workflow" className="landing-wrap landing-workflow" aria-labelledby="workflow-title">
+          <h2 id="workflow-title">From prompt to pull request</h2>
+          <ol>
+            {workflow.map(({ icon: Icon, title, description }) => (
+              <li key={title}>
+                <Icon size={20} className="text-accent" />
+                <div>
+                  <h3>{title}</h3>
+                  <p>{description}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
       </main>
 
-      {/* Minimal Footer */}
-      <footer className="flex h-12 w-full items-center justify-between border-t border-zinc-900 px-6 sm:px-12 text-[11px] text-zinc-600">
-        <span>Cloud Worker Control Plane</span>
-        <span>Isolated microVM execution</span>
+      <footer className="landing-wrap landing-footer">
+        <Brand href="/" />
+        <Link href="/login" className="text-sm text-zinc-400 hover:text-zinc-100">Sign in</Link>
       </footer>
     </div>
   );

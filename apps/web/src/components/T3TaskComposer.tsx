@@ -25,6 +25,7 @@ import {
   Loader2,
   ArrowRight,
 } from "lucide-react";
+import { ProviderIcon } from "./ProviderIcon";
 
 export interface InstalledRepoItem {
   id: number;
@@ -54,23 +55,6 @@ interface T3TaskComposerProps {
   defaultAuthMode?: string;
   onOpenSettings?: () => void;
 }
-
-function OpenAIIcon({ className = "w-3.5 h-3.5" }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
-      <path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.6667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z" />
-    </svg>
-  );
-}
-
-function ClaudeIcon({ className = "w-3.5 h-3.5" }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
-      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z" />
-    </svg>
-  );
-}
-
 
 export function T3TaskComposer({
   selectedRepo,
@@ -350,21 +334,16 @@ export function T3TaskComposer({
   if (!selectedRepo) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-4 py-12 sm:py-20 selection:bg-blue-500/20 selection:text-blue-300">
-        <div className="w-full max-w-xl flex flex-col items-center">
-          {/* Header Icon */}
-          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-blue-500/30 bg-blue-500/10 text-blue-400 shadow-[0_0_30px_rgba(59,130,246,0.15)]">
-            <FolderGit2 className="h-7 w-7" />
-          </div>
-
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-100 text-center">
-            Select a Project to Start
+        <div className="w-full max-w-xl">
+          <h1 className="text-3xl font-semibold tracking-[-0.04em] text-zinc-100 sm:text-4xl">
+            Choose a repository
           </h1>
-          <p className="mt-2 text-xs sm:text-sm text-zinc-400 text-center max-w-md leading-relaxed">
-            Choose a connected GitHub repository. The autonomous agent will branch off your selected branch, implement code modifications, and open a Pull Request.
+          <p className="mt-2 text-sm leading-relaxed text-zinc-400">
+            Pick a GitHub repository to start a new thread.
           </p>
 
           {/* Repo Selection Box */}
-          <div className="mt-8 w-full rounded-2xl border border-[#1e202a] bg-[#0d0e13] p-4 shadow-[0_8px_32px_rgba(0,0,0,0.5)]">
+          <div className="mt-6 w-full rounded-xl border border-line bg-panel p-2 sm:p-3">
             {/* Search Input */}
             <div className="relative mb-3">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
@@ -372,8 +351,9 @@ export function T3TaskComposer({
                 type="text"
                 value={repoSearch}
                 onChange={(e) => setRepoSearch(e.target.value)}
-                placeholder="Search connected repositories..."
-                className="w-full rounded-xl border border-[#242634] bg-[#12131b] py-2 pl-9 pr-4 text-xs sm:text-sm text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden transition-colors"
+                aria-label="Search repositories"
+                placeholder="Search repositories"
+                className="w-full rounded-lg border border-line bg-background py-2 pl-9 pr-4 text-xs sm:text-sm text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden transition-colors"
                 autoFocus
               />
             </div>
@@ -394,10 +374,10 @@ export function T3TaskComposer({
                       });
                       setSelectedBranch(repo.defaultBranch || "main");
                     }}
-                    className="group flex w-full items-center justify-between p-3 rounded-xl border border-transparent bg-[#111218] hover:bg-[#161824] hover:border-blue-500/30 text-left transition-all cursor-pointer"
+                    className="group flex w-full items-center justify-between gap-2 rounded-lg p-2 text-left transition-colors hover:bg-elevated cursor-pointer"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-800/80 text-zinc-400 group-hover:bg-blue-500/20 group-hover:text-blue-400 transition-colors shrink-0">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-md bg-elevated text-accent shrink-0">
                         <FolderGit2 className="h-4 w-4" />
                       </div>
                       <div className="min-w-0">
@@ -430,14 +410,14 @@ export function T3TaskComposer({
                 ))
               ) : (
                 <div className="py-8 text-center text-xs text-zinc-500 space-y-2">
-                  <p>No matching repositories found.</p>
+                  <p>{availableRepos.length ? "No repositories match your search." : "No GitHub repositories connected."}</p>
                   {onOpenSettings && (
                     <button
                       type="button"
                       onClick={onOpenSettings}
                       className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 font-medium cursor-pointer"
                     >
-                      <span>Connect or configure GitHub App</span>
+                      <span>Open settings</span>
                       <ArrowRight className="h-3 w-3" />
                     </button>
                   )}
@@ -455,54 +435,30 @@ export function T3TaskComposer({
   // =========================================================================
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-4 py-8 sm:py-16 selection:bg-blue-500/20 selection:text-blue-300">
-      <div className="w-full max-w-2xl flex flex-col items-center">
-        {/* Top Active Repository Pill Banner */}
-        <div className="mb-4 flex items-center gap-2 px-3 py-1 rounded-full border border-[#222430] bg-[#0c0d14] text-xs text-zinc-300">
-          <div className="flex items-center gap-1.5">
-            <FolderGit2 className="h-3.5 w-3.5 text-blue-400" />
-            <span className="font-semibold text-white">
-              {selectedRepo.owner}/{selectedRepo.repo}
-            </span>
-          </div>
-          <span className="text-zinc-600">·</span>
-          <div className="flex items-center gap-1 text-[11px] font-mono text-zinc-400">
-            <GitBranch className="h-3 w-3 text-zinc-500" />
-            <span>{selectedBranch}</span>
-          </div>
-          <span className="text-zinc-600">·</span>
+      <div className="w-full max-w-2xl">
+        <h1 className="text-3xl font-semibold tracking-[-0.04em] text-zinc-100 sm:text-4xl">New thread</h1>
+        <div className="relative mt-3 mb-6 flex max-w-full flex-wrap items-center gap-2" ref={repoDropdownRef}>
           <button
             type="button"
-            onClick={() => {
-              if (onClearRepo) onClearRepo();
-              else setIsRepoPickerOpen(true);
-            }}
-            className="text-[11px] font-medium text-blue-400 hover:text-blue-300 transition-colors cursor-pointer"
+            onClick={() => setIsRepoPickerOpen(!isRepoPickerOpen)}
+            aria-expanded={isRepoPickerOpen}
+            aria-label="Switch repository"
+            className="cw-button cw-button-secondary max-w-full"
           >
-            Change Project
+            <FolderGit2 size={15} className="shrink-0 text-accent" />
+            <span className="truncate">{selectedRepo.owner}/{selectedRepo.repo}</span>
+            <ChevronDown size={14} className="shrink-0 text-zinc-500" />
           </button>
-        </div>
-
-        {/* Main Headline with Clickable Repo Dropdown (T3 Code inspired) */}
-        <div className="relative mb-6 text-center" ref={repoDropdownRef}>
-          <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight text-zinc-100 flex items-center justify-center flex-wrap gap-2">
-            <span>What should we build in</span>
-            <button
-              type="button"
-              onClick={() => setIsRepoPickerOpen(!isRepoPickerOpen)}
-              className="inline-flex items-center gap-1.5 font-bold text-white border-b-2 border-dotted border-blue-500/60 hover:border-blue-400 transition-colors cursor-pointer"
-              title="Click to switch repository"
-            >
-              <span>{selectedRepo.repo}</span>
-              <ChevronDown className="h-4 w-4 text-blue-400" />
+          {onClearRepo && (
+            <button type="button" onClick={onClearRepo} className="cw-button text-zinc-400 hover:text-zinc-100">
+              Browse repositories
             </button>
-            <span>?</span>
-          </h1>
-
+          )}
           {/* Repo Selection Dropdown */}
           {isRepoPickerOpen && (
-            <div className="absolute left-1/2 -translate-x-1/2 top-full mt-3 w-72 sm:w-80 rounded-xl border border-[#222430] bg-[#0d0e14] p-2 shadow-2xl z-30 text-left animate-in fade-in slide-in-from-top-1 duration-150">
-              <div className="px-2 py-1 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
-                Select Connected Repository
+            <div className="absolute left-0 top-full mt-2 w-full max-w-xs rounded-lg border border-line bg-panel p-2 shadow-xl z-30 text-left">
+              <div className="px-2 py-1 text-xs font-medium text-zinc-400">
+                Connected repositories
               </div>
               <div className="max-h-56 overflow-y-auto space-y-1 py-1">
                 {availableRepos.map((r) => {
@@ -546,7 +502,7 @@ export function T3TaskComposer({
         {/* Central Composer Card (T3 Code style) */}
         <form
           onSubmit={handleSubmit}
-          className="relative w-full rounded-2xl border border-[#1e202a] bg-[#0d0e13] p-3 sm:p-4 shadow-[0_4px_30px_rgba(0,0,0,0.5)] focus-within:border-zinc-700 transition-all"
+          className="cw-composer relative w-full p-3 sm:p-4"
         >
           {/* Main Textarea */}
           <textarea
@@ -554,8 +510,9 @@ export function T3TaskComposer({
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Ask for changes, send follow-ups, or describe a feature..."
-            rows={3}
+            aria-label="Task prompt"
+            placeholder="Describe what you want the agent to change…"
+            rows={4}
             className="w-full resize-none bg-transparent text-sm sm:text-base text-zinc-100 placeholder-zinc-500 focus:outline-hidden leading-relaxed"
           />
 
@@ -563,25 +520,22 @@ export function T3TaskComposer({
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#1a1b24] pt-3">
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               {/* Harness Selector (Codex vs Claude) */}
-              <div className="relative" ref={harnessDropdownRef}>
+              <div className="sm:relative" ref={harnessDropdownRef}>
                 <button
                   type="button"
                   onClick={() => setIsHarnessDropdownOpen(!isHarnessDropdownOpen)}
-                  className="flex items-center gap-1.5 rounded-lg border border-[#242634] bg-[#12131b] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-[#1a1b24] transition-colors cursor-pointer"
-                  title="Switch Autonomous Agent Harness"
+                  className="flex items-center gap-1.5 rounded-md border border-transparent px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/6 transition-colors cursor-pointer"
+                  title="Choose agent"
+                  aria-expanded={isHarnessDropdownOpen}
                 >
-                  {harness === "codex" ? (
-                    <OpenAIIcon className="h-3 w-3 text-blue-400" />
-                  ) : (
-                    <ClaudeIcon className="h-3 w-3 text-amber-400" />
-                  )}
+                  <ProviderIcon provider={harness} />
                   <span>{harness === "codex" ? "OpenAI Codex" : "Claude Code"}</span>
                   <ChevronDown className="h-3 w-3 text-zinc-500" />
                 </button>
 
                 {isHarnessDropdownOpen && (
-                  <div className="absolute left-0 bottom-full mb-2 w-48 rounded-xl border border-[#242634] bg-[#0d0e14] p-1.5 shadow-2xl z-30">
-                    <div className="px-2 py-1 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">
+                  <div className="absolute inset-x-2 bottom-full mb-2 sm:right-auto sm:left-0 sm:w-48 rounded-xl border border-[#242634] bg-[#0d0e14] p-1.5 shadow-2xl z-30">
+                    <div className="px-2 py-1 text-xs font-medium text-zinc-400">
                       Select Agent Harness
                     </div>
                     <button
@@ -594,7 +548,7 @@ export function T3TaskComposer({
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        <OpenAIIcon className="h-3.5 w-3.5 text-blue-400" />
+                        <ProviderIcon provider="codex" />
                         <span>OpenAI Codex</span>
                       </div>
                       {harness === "codex" && <Check className="h-3 w-3 text-blue-400" />}
@@ -610,7 +564,7 @@ export function T3TaskComposer({
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        <ClaudeIcon className="h-3.5 w-3.5 text-amber-400" />
+                        <ProviderIcon provider="claude" />
                         <span>Claude Code</span>
                       </div>
                       {harness === "claude" && <Check className="h-3 w-3 text-blue-400" />}
@@ -620,20 +574,21 @@ export function T3TaskComposer({
               </div>
 
               {/* Model Pill (Filtered by selected harness) */}
-              <div className="relative" ref={modelDropdownRef}>
+              <div className="sm:relative" ref={modelDropdownRef}>
                 <button
                   type="button"
                   onClick={() => setIsModelPickerOpen(!isModelPickerOpen)}
-                  className="flex items-center gap-1.5 rounded-lg border border-[#242634] bg-[#12131b] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-[#1a1b24] transition-colors cursor-pointer"
-                  title="Choose Model for Current Harness"
+                  className="flex items-center gap-1.5 rounded-md border border-transparent px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/6 transition-colors cursor-pointer"
+                  title="Choose model"
+                  aria-expanded={isModelPickerOpen}
                 >
                   <span>{selectedModelObj.name}</span>
                   <ChevronDown className="h-3 w-3 text-zinc-500" />
                 </button>
 
                 {isModelPickerOpen && (
-                  <div className="absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-[#242634] bg-[#0d0e14] p-1.5 shadow-2xl z-30">
-                    <div className="px-2 py-1 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">
+                  <div className="absolute inset-x-2 bottom-full mb-2 sm:right-auto sm:left-0 sm:w-64 rounded-xl border border-[#242634] bg-[#0d0e14] p-1.5 shadow-2xl z-30">
+                    <div className="px-2 py-1 text-xs font-medium text-zinc-400">
                       {harness === "codex" ? "Codex Models" : "Claude Models"}
                     </div>
                     <div className="max-h-56 overflow-y-auto space-y-1">
@@ -672,19 +627,20 @@ export function T3TaskComposer({
 
               {/* Reasoning Effort Pill (if supported by chosen model) */}
               {selectedModelObj.supportsReasoning && (
-                <div className="relative" ref={effortDropdownRef}>
+                <div className="sm:relative" ref={effortDropdownRef}>
                   <button
                     type="button"
                     onClick={() => setIsEffortPickerOpen(!isEffortPickerOpen)}
-                    className="flex items-center gap-1.5 rounded-lg border border-[#242634] bg-[#12131b] px-2.5 py-1 text-xs font-medium text-zinc-300 hover:bg-[#1a1b24] transition-colors cursor-pointer capitalize"
-                    title="Reasoning Effort Budget"
+                    className="flex items-center gap-1.5 rounded-md border border-transparent px-2 py-1.5 text-xs font-medium text-zinc-300 hover:bg-white/6 transition-colors cursor-pointer capitalize"
+                    title="Reasoning effort"
+                    aria-expanded={isEffortPickerOpen}
                   >
                     <span>{reasoningEffort} effort</span>
                     <ChevronDown className="h-3 w-3 text-zinc-500" />
                   </button>
 
                   {isEffortPickerOpen && (
-                    <div className="absolute left-0 bottom-full mb-2 w-32 rounded-xl border border-[#242634] bg-[#0d0e14] p-1.5 shadow-2xl z-30">
+                    <div className="absolute inset-x-2 bottom-full mb-2 sm:right-auto sm:left-0 sm:w-32 rounded-xl border border-[#242634] bg-[#0d0e14] p-1.5 shadow-2xl z-30">
                       {(["low", "medium", "high"] as ReasoningEffort[]).map((eff) => (
                         <button
                           key={eff}
@@ -711,25 +667,26 @@ export function T3TaskComposer({
               )}
 
               {/* Real Branch Selector Dropdown */}
-              <div className="relative" ref={branchDropdownRef}>
+              <div className="min-w-0 sm:relative" ref={branchDropdownRef}>
                 <button
                   type="button"
                   onClick={() => setIsBranchPickerOpen(!isBranchPickerOpen)}
-                  className="flex items-center gap-1.5 rounded-lg border border-[#242634] bg-[#12131b] px-2.5 py-1 text-xs font-mono text-zinc-300 hover:bg-[#1a1b24] transition-colors cursor-pointer"
-                  title="Target Base Branch"
+                  className="flex items-center gap-1.5 rounded-md border border-transparent px-2 py-1.5 text-xs font-mono text-zinc-300 hover:bg-white/6 transition-colors cursor-pointer"
+                  title="Base branch"
+                  aria-expanded={isBranchPickerOpen}
                 >
                   <GitBranch className="h-3 w-3 text-blue-400" />
                   {isFetchingBranches ? (
                     <Loader2 className="h-3 w-3 animate-spin text-zinc-500" />
                   ) : (
-                    <span>{selectedBranch}</span>
+                    <span className="max-w-32 truncate">{selectedBranch}</span>
                   )}
                   <ChevronDown className="h-3 w-3 text-zinc-500" />
                 </button>
 
                 {isBranchPickerOpen && (
-                  <div className="absolute left-0 bottom-full mb-2 w-60 rounded-xl border border-[#242634] bg-[#0d0e14] p-2 shadow-2xl z-30">
-                    <div className="px-2 py-1 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center justify-between">
+                  <div className="absolute inset-x-2 bottom-full mb-2 sm:right-auto sm:left-0 sm:w-60 rounded-xl border border-[#242634] bg-[#0d0e14] p-2 shadow-2xl z-30">
+                    <div className="px-2 py-1 text-xs font-medium text-zinc-400 flex items-center justify-between">
                       <span>Base Branch</span>
                       <span className="text-[9px] text-zinc-600 font-mono">
                         {branches.length} branches
@@ -742,7 +699,8 @@ export function T3TaskComposer({
                         type="text"
                         value={branchSearch}
                         onChange={(e) => setBranchSearch(e.target.value)}
-                        placeholder="Search branches..."
+                        aria-label="Search branches"
+                        placeholder="Search branches"
                         className="w-full rounded-md border border-[#242634] bg-[#101117] py-1 pl-6 pr-2 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-hidden"
                       />
                     </div>
@@ -783,30 +741,26 @@ export function T3TaskComposer({
               {/* Isolated VM Mode Pill */}
               <div
                 title="Executed inside ephemeral Linux microVM with strict egress firewall rules"
-                className="flex items-center gap-1.5 rounded-lg border border-[#242634] bg-[#12131b] px-2.5 py-1 text-xs font-medium text-zinc-400"
+                className="flex items-center gap-1.5 rounded-md border border-transparent px-2 py-1.5 text-xs font-medium text-zinc-400"
               >
                 <Lock className="h-3 w-3 text-blue-400" />
                 <span>Isolated VM</span>
               </div>
             </div>
 
-            {/* Right side of toolbar: circular blue submit button */}
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-2">
               <button
                 type="submit"
                 disabled={!prompt.trim() || isSubmitting}
-                className={`flex h-8 w-8 items-center justify-center rounded-full transition-all cursor-pointer ${
-                  prompt.trim() && !isSubmitting
-                    ? "bg-blue-600 text-white hover:bg-blue-500 shadow-[0_0_15px_rgba(37,99,235,0.4)]"
-                    : "bg-[#181a24] text-zinc-600 cursor-not-allowed"
-                }`}
-                title="Dispatch agent task (Enter)"
+                className="cw-button cw-button-primary"
+                aria-label="Start task"
               >
                 {isSubmitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-white" />
+                  <Loader2 className="size-4 animate-spin" />
                 ) : (
                   <ArrowUp className="h-4 w-4 stroke-[2.5]" />
                 )}
+                <span>Start task</span>
               </button>
             </div>
           </div>

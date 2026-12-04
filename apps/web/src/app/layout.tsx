@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Cloud Worker - Autonomous Coding Agent Dashboard",
-  description: "Autonomous cloud coding agent control plane and in-microVM subscription harness.",
+  title: "Cloud Worker | Cloud coding agents",
+  description: "Run Codex and Claude Code in isolated cloud sandboxes. Follow live output and review changes on GitHub.",
   icons: {
     icon: [
       { url: "/favicon.svg", type: "image/svg+xml" },
@@ -85,7 +85,7 @@ export default function RootLayout({
       </head>
       <body
         suppressHydrationWarning
-        className="min-h-full w-full bg-black text-zinc-100 flex flex-col overflow-x-hidden overflow-y-auto"
+        className="min-h-full w-full bg-background text-foreground flex flex-col overflow-x-hidden overflow-y-auto"
       >
         {children}
       </body>

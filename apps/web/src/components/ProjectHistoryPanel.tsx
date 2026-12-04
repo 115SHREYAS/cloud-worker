@@ -18,6 +18,7 @@ import {
   Archive,
   Undo2,
 } from "lucide-react";
+import { Brand } from "./Brand";
 
 interface ProjectHistoryPanelProps {
   tasks: Task[];
@@ -277,94 +278,68 @@ export function ProjectHistoryPanel({
         />
       )}
 
-      {/* Main Drawer Container on LEFT */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex h-full flex-col border-r border-[#1c1d25] bg-[#090a0d] text-zinc-100 select-none transition-all duration-200 ease-in-out shrink-0 lg:static ${
-          isOpen
-            ? "w-80 sm:w-84 translate-x-0"
-            : "-translate-x-full lg:w-0 lg:-translate-x-full overflow-hidden"
+        id="project-threads"
+        aria-label="Project threads"
+        hidden={!isOpen}
+        className={`fixed inset-y-0 left-0 z-50 h-full w-[min(18rem,calc(100vw-3rem))] shrink-0 flex-col border-r border-line bg-panel text-zinc-100 lg:static lg:w-68 ${
+          isOpen ? "flex" : "hidden"
         }`}
       >
-        {/* Header with Search and New Chat */}
-        <div className="flex flex-col gap-2.5 p-3.5 border-b border-[#1c1d25] bg-[#090a0d]">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold tracking-tight text-zinc-200">
-                Project Threads
-              </span>
-              <span className="rounded-full bg-zinc-800/80 px-2 py-0.5 text-[10px] font-mono text-zinc-400">
-                {tasks.length - settledTasks.length}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={onNewTaskGlobal}
-                title="Create new task"
-                className="flex items-center gap-1 rounded-md border border-[#262833] bg-[#12131a] px-2 py-1 text-xs font-medium text-zinc-300 hover:bg-[#1a1b24] hover:text-white transition-colors cursor-pointer"
-              >
-                <Plus className="h-3 w-3 text-blue-400" />
-                <span>New</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onRefresh}
-                disabled={isLoading}
-                title="Refresh tasks"
-                className="rounded-md border border-[#262833] bg-[#12131a] p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-[#1a1b24] transition-colors cursor-pointer"
-              >
-                <RefreshCw className={`h-3 w-3 ${isLoading ? "animate-spin" : ""}`} />
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleOpen}
-                title="Collapse sidebar"
-                className="rounded-md border border-[#262833] bg-[#12131a] p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-[#1a1b24] transition-colors cursor-pointer"
-              >
-                <PanelLeftClose className="h-3 w-3" />
-              </button>
-            </div>
+        <div className="flex flex-col gap-3 border-b border-line px-3 py-3">
+          <div className="flex items-center justify-between gap-1.5">
+            <Brand />
+            <button type="button" onClick={onToggleOpen} aria-label="Close project threads" className="cw-icon-button">
+              <PanelLeftClose size={16} />
+            </button>
           </div>
 
-          {/* Search Bar */}
-          <div className="relative w-full">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={onNewTaskGlobal} className="cw-button cw-button-secondary flex-1 justify-start">
+              <Plus size={16} className="text-accent" />
+              New thread
+            </button>
+            <button type="button" onClick={onRefresh} disabled={isLoading} aria-label="Refresh threads" className="cw-icon-button">
+              <RefreshCw size={15} className={isLoading ? "animate-spin" : ""} />
+            </button>
+          </div>
+
+          <div className="relative">
+            <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-zinc-500" />
             <input
-              type="text"
+              type="search"
+              aria-label="Search threads"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search threads..."
-              className="w-full rounded-lg border border-[#222430] bg-[#101117] py-1.5 pl-8 pr-7 text-xs text-zinc-200 placeholder-zinc-500 focus:border-blue-500/60 focus:outline-hidden transition-colors"
+              placeholder="Search threads"
+              className="w-full rounded-md bg-background py-2 pr-8 pl-8 text-sm text-zinc-200 placeholder-zinc-500"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                aria-label="Clear thread search"
+                className="absolute top-1/2 right-1 grid size-7 -translate-y-1/2 place-items-center rounded text-zinc-500 hover:text-zinc-100"
               >
-                <X className="h-3 w-3" />
+                <X size={14} />
               </button>
             )}
           </div>
         </div>
 
-        {/* Project Stacks List */}
-        <div className="flex-1 overflow-y-auto px-2 py-3 space-y-3 divide-y divide-[#161720]/60">
+        <div className="flex-1 overflow-y-auto px-2 py-3">
+          <h2 className="mb-2 px-2 text-xs font-medium text-zinc-400">Projects</h2>
           {filteredStacks.length === 0 ? (
-            <div className="flex flex-col items-center justify-center p-8 text-center text-xs text-zinc-500 space-y-2">
-              <FolderGit2 className="h-7 w-7 text-zinc-600 stroke-[1.5]" />
+            <div className="space-y-1 px-2 py-4 text-sm text-zinc-500">
               <p className="font-medium text-zinc-400">
-                {searchQuery ? "No matching threads" : "No active project threads"}
+                {searchQuery ? "No matching threads" : "No active threads"}
               </p>
               <p className="text-[11px] text-zinc-500 max-w-[200px]">
                 {searchQuery
                   ? "Try matching another keyword or repo name."
                   : settledTasks.length > 0
                     ? "All sessions are currently settled."
-                    : "Launch your first task using the composer."}
+                    : "Select a repository to start a thread."}
               </p>
             </div>
           ) : (
@@ -372,12 +347,13 @@ export function ProjectHistoryPanel({
               const isCollapsed = collapsedProjects[stack.key] ?? false;
 
               return (
-                <div key={stack.key} className="pt-2 first:pt-0">
+                <div key={stack.key} className="mb-1">
                   {/* Project Stack Header */}
                   <div className="group flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-[#12131a] transition-colors">
                     <button
                       type="button"
                       onClick={() => toggleProject(stack.key)}
+                      aria-expanded={!isCollapsed}
                       className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                     >
                       <div
@@ -406,7 +382,7 @@ export function ProjectHistoryPanel({
                             })
                           }
                           title={`New task in ${stack.repo}`}
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-zinc-400 hover:text-blue-400 hover:bg-[#1a1b24] transition-all cursor-pointer"
+                          className="sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded-md text-zinc-400 hover:text-blue-400 hover:bg-[#1a1b24] transition-all cursor-pointer"
                         >
                           <Plus className="h-3 w-3" />
                         </button>
@@ -415,6 +391,7 @@ export function ProjectHistoryPanel({
                       <button
                         type="button"
                         onClick={() => toggleProject(stack.key)}
+                        aria-label={isCollapsed ? "Expand project" : "Collapse project"}
                         className="p-1 text-zinc-500 hover:text-zinc-300 cursor-pointer"
                       >
                         {isCollapsed ? (
@@ -440,14 +417,14 @@ export function ProjectHistoryPanel({
                             tabIndex={0}
                             onClick={() => onSelectTask(task.id)}
                             onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
+                              if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                                 e.preventDefault();
                                 onSelectTask(task.id);
                               }
                             }}
                             className={`group relative flex w-full flex-col gap-1.5 rounded-lg px-2.5 py-2 text-left transition-all cursor-pointer ${
                               isCurrent
-                                ? "bg-[#141624] border border-blue-500/40 text-zinc-100 shadow-xs"
+                                ? "border border-line bg-elevated text-zinc-100"
                                 : "hover:bg-[#111219] text-zinc-400 hover:text-zinc-200 border border-transparent"
                             }`}
                           >
@@ -518,10 +495,11 @@ export function ProjectHistoryPanel({
         </div>
 
         {/* Settled Group (Pinned at the bottom above User footer) */}
-        <div className="border-t border-[#1c1d25] bg-[#090a0d] shrink-0">
+        <div className="border-t border-line bg-panel shrink-0">
           <button
             type="button"
             onClick={() => setIsSettledExpanded(!isSettledExpanded)}
+            aria-expanded={isSettledExpanded}
             className="flex w-full items-center justify-between px-3 py-2.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 hover:bg-[#101117] transition-colors cursor-pointer"
           >
             <div className="flex items-center gap-2">
@@ -556,14 +534,14 @@ export function ProjectHistoryPanel({
                       tabIndex={0}
                       onClick={() => onSelectTask(task.id)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
+                        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                           e.preventDefault();
                           onSelectTask(task.id);
                         }
                       }}
                       className={`group relative flex w-full flex-col gap-1.5 rounded-lg px-2.5 py-2 text-left transition-all cursor-pointer ${
                         isCurrent
-                          ? "bg-[#141624] border border-blue-500/40 text-zinc-100 shadow-xs"
+                          ? "border border-line bg-elevated text-zinc-100"
                           : "hover:bg-[#111219] text-zinc-400 hover:text-zinc-200 border border-transparent"
                       }`}
                     >
@@ -625,7 +603,7 @@ export function ProjectHistoryPanel({
         </div>
 
         {/* Footer with User info & Settings */}
-        <div className="flex items-center justify-between p-3 border-t border-[#1c1d25] bg-[#090a0d] shrink-0">
+        <div className="flex items-center justify-between p-3 border-t border-line bg-panel shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {currentUser?.avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
