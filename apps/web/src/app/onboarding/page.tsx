@@ -181,6 +181,13 @@ function OnboardingWizard() {
             router.replace("/login");
             return;
           }
+          if (user.onboardingCompleted && (installationId || setupAction)) {
+            const id = Number(installationId);
+            if (Number.isSafeInteger(id) && id > 0) await linkGitHubInstallation(id);
+            if (!ignore) router.replace("/?settings=repositories");
+            return;
+          }
+
           setCurrentUser(user);
           if (user.defaultModel?.includes("claude")) {
             setSelectedProvider("claude");

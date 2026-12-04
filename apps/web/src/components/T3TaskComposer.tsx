@@ -53,7 +53,7 @@ interface T3TaskComposerProps {
   isSubmitting: boolean;
   defaultModel?: string;
   defaultAuthMode?: string;
-  onOpenSettings?: () => void;
+  onOpenRepositorySettings?: () => void;
 }
 
 export function T3TaskComposer({
@@ -65,7 +65,7 @@ export function T3TaskComposer({
   isSubmitting,
   defaultModel = "codex",
   defaultAuthMode = "subscription",
-  onOpenSettings,
+  onOpenRepositorySettings,
 }: T3TaskComposerProps) {
   const [prompt, setPrompt] = useState("");
 
@@ -411,13 +411,13 @@ export function T3TaskComposer({
               ) : (
                 <div className="py-8 text-center text-xs text-zinc-500 space-y-2">
                   <p>{availableRepos.length ? "No repositories match your search." : "No GitHub repositories connected."}</p>
-                  {onOpenSettings && (
+                  {availableRepos.length === 0 && onOpenRepositorySettings && (
                     <button
                       type="button"
-                      onClick={onOpenSettings}
+                      onClick={onOpenRepositorySettings}
                       className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 font-medium cursor-pointer"
                     >
-                      <span>Open settings</span>
+                      <span>Connect GitHub repositories</span>
                       <ArrowRight className="h-3 w-3" />
                     </button>
                   )}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import type { UserPublicProfile } from "@cloud-worker/shared";
+import type { GitHubRepository, UserPublicProfile } from "@cloud-worker/shared";
 import {
   fetchAuthStatus,
   saveUserCredentials,
@@ -22,14 +22,22 @@ import {
   LogOut,
   User,
   Cpu,
+  FolderGit2,
   Globe,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
 import { ProviderIcon } from "./ProviderIcon";
+import { RepositorySettings } from "./RepositorySettings";
 
 type Provider = "codex" | "claude";
-type SettingsTab = "account" | "inference";
+export type SettingsTab = "account" | "repositories" | "inference";
+
+const settingsTabs = [
+  { id: "account", label: "Account", icon: User },
+  { id: "repositories", label: "Repositories", icon: FolderGit2 },
+  { id: "inference", label: "Inference", icon: Cpu },
+] satisfies { id: SettingsTab; label: string; icon: typeof User }[];
 
 interface StatusInfo {
   configured: boolean;
@@ -90,12 +98,14 @@ async function loadProviderStatuses(): Promise<Record<Provider, StatusInfo>> {
 
 interface SettingsModalProps {
   onClose: () => void;
-  currentUser: UserPublicProfile | null;
+  currentUser: UserPublicProfile;
+  initialTab: SettingsTab;
+  onRepositoriesChange: (repositories: GitHubRepository[]) => void;
   onSignOut: () => Promise<void>;
 }
 
-export function SettingsModal({ onClose, currentUser, onSignOut }: SettingsModalProps) {
-  const [tab, setTab] = useState<SettingsTab>("account");
+export function SettingsModal({ onClose, currentUser, initialTab, onRepositoriesChange, onSignOut }: SettingsModalProps) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [statuses, setStatuses] = useState<Record<Provider, StatusInfo | null>>({
     codex: null,
     claude: null,
@@ -551,33 +561,23 @@ export function SettingsModal({ onClose, currentUser, onSignOut }: SettingsModal
             </button>
           </div>
 
-          <nav aria-label="Settings sections" className="flex gap-1 p-2 sm:flex-col">
-            <button
-              type="button"
-              onClick={() => setTab("account")}
-              aria-pressed={tab === "account"}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                tab === "account"
-                  ? "bg-zinc-800 text-zinc-100"
-                  : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
-              }`}
-            >
-              <User className="w-3.5 h-3.5" />
-              <span>Account</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("inference")}
-              aria-pressed={tab === "inference"}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                tab === "inference"
-                  ? "bg-zinc-800 text-zinc-100"
-                  : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
-              }`}
-            >
-              <Cpu className="w-3.5 h-3.5" />
-              <span>Inference</span>
-            </button>
+          <nav aria-label="Settings sections" className="grid grid-cols-3 gap-1 p-2 sm:flex sm:flex-col">
+            {settingsTabs.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                aria-pressed={tab === id}
+                className={`flex w-full items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-medium transition-colors cursor-pointer sm:justify-start sm:px-3 ${
+                  tab === id
+                    ? "bg-zinc-800 text-zinc-100"
+                    : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
+                }`}
+              >
+                <Icon className="hidden size-3.5 shrink-0 sm:block" />
+                <span>{label}</span>
+              </button>
+            ))}
           </nav>
         </aside>
 
@@ -627,6 +627,8 @@ export function SettingsModal({ onClose, currentUser, onSignOut }: SettingsModal
                 </button>
               </div>
             </div>
+          ) : tab === "repositories" ? (
+            <RepositorySettings userId={currentUser.id} onRepositoriesChange={onRepositoriesChange} />
           ) : (
             <div className="p-5 sm:p-6 space-y-4">
               <div>

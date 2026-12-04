@@ -17,7 +17,7 @@ import {
   type SelectedRepoRef,
 } from "../components/T3TaskComposer";
 import { TaskWorkspace } from "../components/TaskWorkspace";
-import { SettingsModal } from "../components/SettingsModal";
+import { SettingsModal, type SettingsTab } from "../components/SettingsModal";
 import { LandingWalkthrough } from "../components/LandingWalkthrough";
 import {
   Plus,
@@ -42,7 +42,7 @@ export default function DashboardPage() {
   const [isAuthChecking, setIsAuthChecking] = useState(true);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
-  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const isDesktop = useSyncExternalStore(
     subscribeToDesktop,
     () => window.matchMedia(desktopQuery).matches,
@@ -77,10 +77,7 @@ export default function DashboardPage() {
   const loadRepositories = useCallback(async () => {
     try {
       const repos = await fetchGitHubRepositories();
-      if (Array.isArray(repos) && repos.length > 0) {
-        setAvailableRepos(repos);
-        // Do NOT auto-select repository; user explicitly chooses their project
-      }
+      setAvailableRepos(repos);
     } catch (err) {
       console.warn("Could not fetch user repositories:", err);
     }
@@ -103,6 +100,13 @@ export default function DashboardPage() {
           if (user.onboardingCompleted !== true) {
             router.push("/onboarding");
             return;
+          }
+
+          const returnUrl = new URL(window.location.href);
+          if (returnUrl.searchParams.get("settings") === "repositories") {
+            setSettingsTab("repositories");
+            returnUrl.searchParams.delete("settings");
+            window.history.replaceState(null, "", returnUrl);
           }
 
           // Load tasks and connected repositories for user
@@ -136,6 +140,8 @@ export default function DashboardPage() {
     }
     setCurrentUser(null);
     setTasks([]);
+    setAvailableRepos([]);
+    setSelectedRepo(null);
     setActiveTaskId(null);
     router.push("/login");
   };
@@ -166,7 +172,7 @@ export default function DashboardPage() {
   };
 
   const handleCloseSettings = useCallback(() => {
-    setIsAuthOpen(false);
+    setSettingsTab(null);
     getCurrentUser()
       .then((user) => {
         if (user) setCurrentUser(user);
@@ -220,7 +226,7 @@ export default function DashboardPage() {
         onNewTaskForProject={handleNewTaskForProject}
         onNewTaskGlobal={handleNewTaskGlobal}
         onOpenAuth={() => {
-          setIsAuthOpen(true);
+          setSettingsTab("account");
           setMobileHistoryOpen(false);
         }}
         onRefresh={loadTasks}
@@ -272,7 +278,7 @@ export default function DashboardPage() {
                 <Plus size={17} />
               </button>
             )}
-            <button type="button" onClick={() => setIsAuthOpen(true)} aria-label="Settings" className="cw-icon-button">
+            <button type="button" onClick={() => setSettingsTab("account")} aria-label="Settings" className="cw-icon-button">
               <Settings size={17} />
             </button>
           </div>
@@ -296,14 +302,16 @@ export default function DashboardPage() {
               isSubmitting={isSubmittingTask}
               defaultModel={currentUser?.defaultModel || "codex"}
               defaultAuthMode={currentUser?.defaultAuthMode || "subscription"}
-              onOpenSettings={() => setIsAuthOpen(true)}
+              onOpenRepositorySettings={() => setSettingsTab("repositories")}
             />
           )}
         </main>
       </div>
 
-      {isAuthOpen && (
+      {settingsTab && (
         <SettingsModal
+          initialTab={settingsTab}
+          onRepositoriesChange={setAvailableRepos}
           onClose={handleCloseSettings}
           currentUser={currentUser}
           onSignOut={handleSignOut}
