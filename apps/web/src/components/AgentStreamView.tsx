@@ -20,10 +20,9 @@ import {
   Loader2,
   ExternalLink,
   GitBranch,
-  Flame,
-  Bot,
   Zap,
 } from "lucide-react";
+import { ProviderIcon } from "./ProviderIcon";
 
 export interface AgentStreamViewProps {
   taskId: string;
@@ -720,13 +719,13 @@ export function AgentStreamView({
           return `Searching for "${lastItem.query}"...`;
       }
     }
-    return `Codex executing in microVM...`;
+    return `Agent running in the sandbox…`;
   }, [status, turnGroups]);
 
   return (
     <div className="relative flex flex-col flex-1 h-full min-h-0 bg-[#08090d] text-zinc-100 overflow-hidden font-sans">
       {/* Stream Ribbon Header */}
-      <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-2.5 bg-[#0b0c11] border-b border-[#1b1d28] shrink-0 text-xs">
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-2.5 bg-background border-b border-line shrink-0 text-xs">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-700/80 font-mono text-[11px] text-zinc-300">
             <span
@@ -768,30 +767,6 @@ export function AgentStreamView({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {onSwitchTab && (
-            <button
-              type="button"
-              onClick={() => onSwitchTab("terminal")}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-800 bg-zinc-900/80 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 text-xs font-mono transition-colors cursor-pointer"
-              title="Open raw terminal output"
-            >
-              <Terminal className="w-3 h-3 text-zinc-400" />
-              <span>Raw terminal</span>
-            </button>
-          )}
-
-          {diff && onSwitchTab && (
-            <button
-              type="button"
-              onClick={() => onSwitchTab("diff")}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-blue-900/40 bg-blue-950/30 hover:bg-blue-900/40 text-blue-300 text-xs font-mono transition-colors cursor-pointer"
-            >
-              <FileCode className="w-3 h-3 text-blue-400" />
-              <span>View diff</span>
-            </button>
-          )}
-        </div>
       </div>
 
       {/* Main Stream Activity Feed */}
@@ -803,7 +778,7 @@ export function AgentStreamView({
         {turnGroups.map((group) => (
           <div key={`turn-${group.turn}`} className="max-w-4xl mx-auto space-y-4">
             {/* User Prompt Turn Card */}
-            <div className="rounded-2xl border border-zinc-800 bg-[#0c0d13] p-4 sm:p-5 shadow-lg">
+            <div className="ml-auto w-fit max-w-full rounded-xl border border-line bg-elevated p-3 sm:max-w-[84%] sm:p-4">
               <div className="flex items-center justify-between gap-3 mb-2.5">
                 <div className="flex items-center gap-2">
                   <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-mono font-medium">
@@ -815,13 +790,13 @@ export function AgentStreamView({
                 {group.turn === 1 && task.workingBranch && (
                   <div className="flex items-center gap-1.5 text-xs font-mono text-zinc-400">
                     <GitBranch className="w-3 h-3 text-zinc-500" />
-                    <span className="text-blue-400 truncate max-w-xs">
+                    <span className="text-blue-400 truncate max-w-24 sm:max-w-xs">
                       {task.workingBranch}
                     </span>
                   </div>
                 )}
               </div>
-              <p className="text-xs sm:text-sm text-zinc-100 font-sans leading-relaxed select-text whitespace-pre-wrap">
+              <p className="break-words text-sm text-zinc-100 leading-relaxed select-text whitespace-pre-wrap">
                 {group.prompt}
               </p>
             </div>
@@ -1041,13 +1016,13 @@ export function AgentStreamView({
                   return (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-zinc-800 bg-[#0d0f17] p-4 shadow-sm"
+                      className="min-w-0 py-2"
                     >
                       <div className="flex items-center gap-2 mb-2.5 text-zinc-400 text-xs">
-                        <Bot className="w-4 h-4 text-blue-400" />
+                        <ProviderIcon provider={task.model.toLowerCase().includes("claude") ? "claude" : "codex"} />
                         <span className="font-semibold text-zinc-200">{task.model}</span>
                         <span className="text-zinc-600">·</span>
-                        <span className="text-[11px] text-zinc-500">Response</span>
+                        <span className="text-[11px] text-zinc-500">Agent</span>
                       </div>
                       <MarkdownBlock text={item.content || ""} />
                       {isRunning && isLatest && (
@@ -1151,7 +1126,7 @@ export function AgentStreamView({
 
         {/* Live Active Status Indicator at bottom */}
         {isRunning && (
-          <div className="max-w-4xl mx-auto flex items-center justify-between gap-3 p-3.5 rounded-xl border border-blue-500/30 bg-blue-950/20 shadow-lg shadow-blue-950/20 animate-pulse">
+          <div className="max-w-4xl mx-auto flex items-center justify-between gap-3 px-2 py-2 text-zinc-400">
             <div className="flex items-center gap-3">
               <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
               <span className="text-xs font-mono font-medium text-blue-300">
@@ -1164,16 +1139,6 @@ export function AgentStreamView({
           </div>
         )}
 
-        {isWaiting && (
-          <div className="max-w-4xl mx-auto flex items-center justify-between gap-3 p-3.5 rounded-xl border border-amber-500/30 bg-amber-950/20">
-            <div className="flex items-center gap-3">
-              <Flame className="w-4 h-4 text-amber-400" />
-              <span className="text-xs font-mono font-medium text-amber-300">
-                Warm sandbox waiting for input. Enter follow-up prompt below.
-              </span>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Floating Jump to Latest Button */}

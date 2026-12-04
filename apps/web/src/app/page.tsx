@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type { Task, UserPublicProfile, CreateTaskInput } from "@cloud-worker/shared";
 import {
@@ -17,7 +17,7 @@ import {
   type SelectedRepoRef,
 } from "../components/T3TaskComposer";
 import { TaskWorkspace } from "../components/TaskWorkspace";
-import { SettingsModal } from "../components/SettingsModal";
+import { SettingsModal, type SettingsTab } from "../components/SettingsModal";
 import { LandingWalkthrough } from "../components/LandingWalkthrough";
 import {
   Plus,
@@ -25,7 +25,16 @@ import {
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
+  Loader2,
 } from "lucide-react";
+
+const desktopQuery = "(min-width: 64rem)";
+
+function subscribeToDesktop(onChange: () => void) {
+  const media = window.matchMedia(desktopQuery);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -33,8 +42,19 @@ export default function DashboardPage() {
   const [isAuthChecking, setIsAuthChecking] = useState(true);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
-  const [isAuthOpen, setIsAuthOpen] = useState(false);
-  const [isHistoryPanelOpen, setIsHistoryPanelOpen] = useState(true);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const isDesktop = useSyncExternalStore(
+    subscribeToDesktop,
+    () => window.matchMedia(desktopQuery).matches,
+    () => false,
+  );
+  const [desktopHistoryOpen, setDesktopHistoryOpen] = useState(true);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+  const isHistoryPanelOpen = isDesktop ? desktopHistoryOpen : mobileHistoryOpen;
+  const toggleHistory = () => {
+    if (isDesktop) setDesktopHistoryOpen((open) => !open);
+    else setMobileHistoryOpen((open) => !open);
+  };
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmittingTask, setIsSubmittingTask] = useState(false);
 
@@ -57,10 +77,7 @@ export default function DashboardPage() {
   const loadRepositories = useCallback(async () => {
     try {
       const repos = await fetchGitHubRepositories();
-      if (Array.isArray(repos) && repos.length > 0) {
-        setAvailableRepos(repos);
-        // Do NOT auto-select repository; user explicitly chooses their project
-      }
+      setAvailableRepos(repos);
     } catch (err) {
       console.warn("Could not fetch user repositories:", err);
     }
@@ -83,6 +100,13 @@ export default function DashboardPage() {
           if (user.onboardingCompleted !== true) {
             router.push("/onboarding");
             return;
+          }
+
+          const returnUrl = new URL(window.location.href);
+          if (returnUrl.searchParams.get("settings") === "repositories") {
+            setSettingsTab("repositories");
+            returnUrl.searchParams.delete("settings");
+            window.history.replaceState(null, "", returnUrl);
           }
 
           // Load tasks and connected repositories for user
@@ -116,6 +140,8 @@ export default function DashboardPage() {
     }
     setCurrentUser(null);
     setTasks([]);
+    setAvailableRepos([]);
+    setSelectedRepo(null);
     setActiveTaskId(null);
     router.push("/login");
   };
@@ -126,8 +152,6 @@ export default function DashboardPage() {
       const newTask = await createTask(input);
       setTasks((prev) => [newTask, ...prev]);
       setActiveTaskId(newTask.id);
-      // Keep panel open so user sees the new thread in the project stack
-      setIsHistoryPanelOpen(true);
     } catch (err) {
       console.error("Failed to create task:", err);
       alert(err instanceof Error ? err.message : "Failed to create task");
@@ -138,21 +162,32 @@ export default function DashboardPage() {
 
   const handleNewTaskForProject = (repo: SelectedRepoRef) => {
     setSelectedRepo(repo);
-    setActiveTaskId(null); // Return to composer with this project active
+    setActiveTaskId(null);
+    setMobileHistoryOpen(false);
   };
 
   const handleNewTaskGlobal = () => {
-    setActiveTaskId(null); // Return to composer
+    setActiveTaskId(null);
+    setMobileHistoryOpen(false);
   };
+
+  const handleCloseSettings = useCallback(() => {
+    setSettingsTab(null);
+    getCurrentUser()
+      .then((user) => {
+        if (user) setCurrentUser(user);
+      })
+      .catch(() => {});
+  }, []);
 
   const activeTask = tasks.find((t) => t.id === activeTaskId) || null;
 
   if (isAuthChecking) {
     return (
-      <div suppressHydrationWarning className="flex h-screen w-screen items-center justify-center bg-[#07080a] text-zinc-100">
+      <div suppressHydrationWarning className="flex h-screen w-screen items-center justify-center bg-background text-zinc-100">
         <div suppressHydrationWarning className="flex items-center gap-3 text-xs text-zinc-400 font-mono">
-          <img src="/logo.svg" alt="Cloud Worker" className="h-5 w-5 animate-pulse" />
-          <span>Starting Cloud Worker Playground...</span>
+          <Loader2 aria-hidden="true" className="size-4 animate-spin text-accent" />
+          <span>Loading workspace…</span>
         </div>
       </div>
     );
@@ -164,7 +199,7 @@ export default function DashboardPage() {
   }
 
   // Active project badge initials
-  const currentProjectName = activeTask
+  const projectName = activeTask
     ? activeTask.repo.repo
     : selectedRepo
       ? selectedRepo.repo
@@ -174,114 +209,83 @@ export default function DashboardPage() {
     : selectedRepo
       ? selectedRepo.branch
       : "";
-  const initials = (currentProjectName || "CW").slice(0, 2).toUpperCase();
 
   return (
     <div
       suppressHydrationWarning
-      className="flex h-screen w-screen bg-[#07080a] text-zinc-100 overflow-hidden font-sans antialiased selection:bg-blue-500/20 selection:text-blue-300"
+      className="flex h-dvh w-full overflow-hidden bg-background text-foreground"
     >
       {/* Left Side History Panel (Project Stacks like T3 Code) */}
       <ProjectHistoryPanel
         tasks={tasks}
         activeTaskId={activeTaskId}
-        onSelectTask={(id) => setActiveTaskId(id)}
+        onSelectTask={(id) => {
+          setActiveTaskId(id);
+          setMobileHistoryOpen(false);
+        }}
         onNewTaskForProject={handleNewTaskForProject}
         onNewTaskGlobal={handleNewTaskGlobal}
-        onOpenAuth={() => setIsAuthOpen(true)}
+        onOpenAuth={() => {
+          setSettingsTab("account");
+          setMobileHistoryOpen(false);
+        }}
         onRefresh={loadTasks}
         isLoading={isLoading}
         currentUser={currentUser}
         isOpen={isHistoryPanelOpen}
-        onToggleOpen={() => setIsHistoryPanelOpen(!isHistoryPanelOpen)}
+        onToggleOpen={toggleHistory}
       />
 
       {/* Main Workspace Area (Right of history panel) */}
       <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
-        {/* Top Navigation Bar (T3 Code inspired) */}
-        <header className="flex h-13 w-full items-center justify-between border-b border-[#1c1d25] bg-[#090a0d] px-4 sm:px-6 shrink-0 z-20">
-          {/* Breadcrumb Left & Panel Toggle */}
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setIsHistoryPanelOpen(!isHistoryPanelOpen)}
-              title={isHistoryPanelOpen ? "Collapse sidebar" : "Expand sidebar"}
-              className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
-                isHistoryPanelOpen
-                  ? "border-[#2b2d3d] bg-[#181924] text-zinc-200"
-                  : "border-[#222430] bg-[#101117] text-zinc-400 hover:text-zinc-200 hover:bg-[#181924]"
-              }`}
+              onClick={toggleHistory}
+              aria-label={isHistoryPanelOpen ? "Close project threads" : "Open project threads"}
+              aria-expanded={isHistoryPanelOpen}
+              aria-controls="project-threads"
+              className="cw-icon-button"
             >
-              {isHistoryPanelOpen ? (
-                <PanelLeftClose className="h-3.5 w-3.5" />
-              ) : (
-                <PanelLeftOpen className="h-3.5 w-3.5" />
-              )}
+              {isHistoryPanelOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
             </button>
-
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={handleNewTaskGlobal}
-                className="flex items-center gap-2 text-left cursor-pointer group"
-                title="Return to Task Composer"
-              >
-                <div className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-500/20 text-blue-400 border border-blue-500/30 text-[10px] font-bold font-mono shrink-0">
-                  {initials}
-                </div>
-                <span className="text-xs font-semibold text-zinc-200 group-hover:text-white transition-colors truncate max-w-[150px] sm:max-w-xs">
-                  {currentProjectName || "Select Project"}
-                </span>
-              </button>
-
-              <span className="text-xs text-zinc-600">/</span>
-
-              <span className="text-xs font-medium text-zinc-400 truncate max-w-[180px] sm:max-w-sm">
-                {activeTask
-                  ? activeTask.prompt.split("\n")[0] || activeTask.id
-                  : "New thread"}
+            <div className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="hidden max-w-[12rem] truncate text-zinc-400 sm:inline">
+                {projectName || "Workspace"}
+              </span>
+              <span className="hidden text-zinc-600 sm:inline" aria-hidden="true">/</span>
+              <span className="truncate font-medium text-zinc-100">
+                {activeTask ? activeTask.prompt.split("\n")[0] || "Task" : (
+                  <>
+                    <span className="sm:hidden">{projectName || "Workspace"}</span>
+                    <span className="hidden sm:inline">New thread</span>
+                  </>
+                )}
               </span>
             </div>
           </div>
 
-          {/* Action Buttons Right */}
-          <div className="flex items-center gap-2 shrink-0">
-            {/* New Thread CTA */}
-            <button
-              type="button"
-              onClick={handleNewTaskGlobal}
-              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all cursor-pointer ${
-                activeTaskId === null
-                  ? "border-blue-500/40 bg-blue-600/15 text-blue-300 shadow-xs"
-                  : "border-[#222430] bg-[#101117] text-zinc-300 hover:bg-[#181924] hover:text-white"
-              }`}
-            >
-              <Plus className="h-3 w-3 text-blue-400" />
-              <span>New thread</span>
-            </button>
-
-            {/* Branch indicator */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
             {currentBranch && (
-              <div className="hidden sm:flex items-center gap-1 rounded-lg border border-[#222430] bg-[#101117] px-2 py-1 text-[11px] font-mono text-zinc-400">
-                <GitBranch className="h-3 w-3 text-blue-400" />
-                <span>{currentBranch}</span>
-              </div>
+              <span className="hidden max-w-40 items-center gap-1.5 text-xs text-zinc-400 md:inline-flex" title={currentBranch}>
+                <GitBranch size={14} className="shrink-0" />
+                <span className="truncate font-mono">{currentBranch}</span>
+              </span>
             )}
-
-            {/* Settings Modal Trigger */}
-            <button
-              type="button"
-              onClick={() => setIsAuthOpen(true)}
-              title="Settings"
-              className="p-1.5 rounded-lg border border-[#222430] bg-[#101117] text-zinc-400 hover:text-zinc-200 hover:bg-[#181924] transition-colors cursor-pointer"
-            >
-              <Settings className="h-3.5 w-3.5" />
+            {activeTask && (
+              <button type="button" onClick={handleNewTaskGlobal} aria-label="New thread" className="cw-icon-button">
+                <Plus size={17} />
+              </button>
+            )}
+            <button type="button" onClick={() => setSettingsTab("account")} aria-label="Settings" className="cw-icon-button">
+              <Settings size={17} />
             </button>
           </div>
         </header>
 
         {/* Main Canvas Area */}
-        <main className="flex-1 flex flex-col h-full overflow-y-auto bg-[#07080a]">
+        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {activeTask ? (
             <TaskWorkspace
               key={activeTask.id}
@@ -298,26 +302,21 @@ export default function DashboardPage() {
               isSubmitting={isSubmittingTask}
               defaultModel={currentUser?.defaultModel || "codex"}
               defaultAuthMode={currentUser?.defaultAuthMode || "subscription"}
-              onOpenSettings={() => setIsAuthOpen(true)}
+              onOpenRepositorySettings={() => setSettingsTab("repositories")}
             />
           )}
         </main>
       </div>
 
-      {/* Account & Inference Settings Modal */}
-      <SettingsModal
-        isOpen={isAuthOpen}
-        onClose={() => {
-          setIsAuthOpen(false);
-          getCurrentUser()
-            .then((u) => {
-              if (u) setCurrentUser(u);
-            })
-            .catch(() => {});
-        }}
-        currentUser={currentUser}
-        onSignOut={handleSignOut}
-      />
+      {settingsTab && (
+        <SettingsModal
+          initialTab={settingsTab}
+          onRepositoriesChange={setAvailableRepos}
+          onClose={handleCloseSettings}
+          currentUser={currentUser}
+          onSignOut={handleSignOut}
+        />
+      )}
     </div>
   );
 }

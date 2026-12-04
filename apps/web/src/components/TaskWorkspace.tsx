@@ -12,7 +12,6 @@ import {
   FileCode,
   StopCircle,
   GitBranch,
-  FolderGit2,
   Sparkles,
   RefreshCw,
   ExternalLink,
@@ -122,19 +121,15 @@ function FollowUpComposer({
   };
 
   return (
-    <div className="relative shrink-0 w-full bg-gradient-to-t from-[#08090d] via-[#08090d]/90 to-transparent pt-2 pb-4 px-3 sm:px-6">
+    <div className="w-full shrink-0 bg-background px-3 pt-2 pb-3 sm:px-6">
       <div className="max-w-4xl mx-auto w-full">
         <form
           onSubmit={handleSubmit}
-          className={`relative flex flex-col rounded-2xl transition-all duration-200 shadow-2xl shadow-black/80 backdrop-blur-xl ${
-            isWaiting
-              ? "bg-[#0d0e15]/95 border border-amber-500/30 shadow-amber-950/20 focus-within:border-amber-500/60 focus-within:ring-2 focus-within:ring-amber-500/20"
-              : "bg-[#0d0f18]/95 border border-zinc-800/80 focus-within:border-blue-500/60 focus-within:ring-2 focus-within:ring-blue-500/20"
-          }`}
+          className="cw-composer relative flex flex-col"
         >
           {/* Integrated Queued Prompt Shelf */}
           {queuedPrompt && (
-            <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-blue-950/50 border-b border-blue-500/20 rounded-t-2xl">
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-blue-950/50 border-b border-blue-500/20 rounded-t-[inherit]">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 text-[10px] font-mono font-medium shrink-0">
                   <Clock className="w-3 h-3 text-blue-400" />
@@ -152,14 +147,14 @@ function FollowUpComposer({
 
           {/* Warm Idle Status Header inside the Card */}
           {isWaiting && (
-            <div className={`flex items-center justify-between gap-3 px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/20 ${queuedPrompt ? "" : "rounded-t-2xl"}`}>
-              <div className="flex items-center gap-2.5 text-xs text-amber-300 font-medium">
+            <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-amber-500/10 border-b border-amber-500/20 ${queuedPrompt ? "" : "rounded-t-[inherit]"}`}>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-amber-300 font-medium">
                 <span className="relative flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
                 </span>
                 <Flame className="w-3.5 h-3.5 text-amber-400" />
-                <span>Warm microVM ready</span>
+                <span>Ready for follow-up</span>
                 <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300">
                   {formatCountdown(countdown)} idle window
                 </span>
@@ -184,20 +179,21 @@ function FollowUpComposer({
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={handleKeyDown}
+              aria-label="Follow-up prompt"
               rows={2}
               placeholder={
                 isWaiting
-                  ? "Instruct the agent in this warm sandbox (Enter to submit, Shift+Enter for newline)..."
+                  ? "Send a follow-up…"
                   : queuedPrompt
-                  ? "Queue an additional instruction or modification..."
-                  : "Type follow-up instructions to queue for the next turn..."
+                  ? "Queue another follow-up…"
+                  : "Queue a follow-up…"
               }
               className="w-full bg-transparent text-zinc-100 placeholder:text-zinc-500 text-xs sm:text-sm font-sans focus:outline-none resize-none leading-relaxed min-h-[44px] max-h-[160px]"
             />
           </div>
 
           {/* Integrated Card Footer / Action Bar */}
-          <div className="flex items-center justify-between px-3.5 pb-3 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pb-3 pt-1">
             <div className="flex items-center gap-2 text-zinc-500 text-[11px]">
               {isRunning && !queuedPrompt && (
                 <span className="flex items-center gap-1.5 text-zinc-400 text-xs">
@@ -216,18 +212,14 @@ function FollowUpComposer({
 
             <div className="flex items-center gap-2.5">
               {notice && (
-                <span className="text-xs text-blue-400 animate-fade-in hidden sm:inline">
+                <span role="status" className="text-xs text-accent">
                   {notice}
                 </span>
               )}
               <button
                 type="submit"
                 disabled={!prompt.trim() || isSubmitting}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium text-white transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs ${
-                  isWaiting
-                    ? "bg-amber-600 hover:bg-amber-500 shadow-amber-900/30"
-                    : "bg-blue-600 hover:bg-blue-500 shadow-blue-900/30"
-                }`}
+                className="cw-button cw-button-primary"
               >
                 {isSubmitting ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -299,31 +291,24 @@ export function TaskWorkspace({ task, onRefresh }: TaskWorkspaceProps) {
   return (
     <div className="flex flex-col flex-1 h-full min-h-0 bg-[#08090d] overflow-hidden">
       {/* Task Header */}
-      <div className="flex flex-col gap-3 p-3 sm:p-4 bg-[#0b0c10] border-b border-[#1c1d25] shrink-0">
+      <div className="flex shrink-0 flex-col border-b border-line bg-panel px-3 pt-3 sm:px-5">
         <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
             <span
-              className={`text-xs font-mono font-semibold uppercase px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border ${getStatusBadge(
+              className={`rounded-md border px-2 py-0.5 text-xs font-medium capitalize ${getStatusBadge(
                 status,
               )}`}
             >
-              {status === "waiting_input" ? "waiting input" : status}
+              {status === "waiting_input" ? "Ready for input" : status}
             </span>
-            <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-zinc-850 text-zinc-300 border border-zinc-700">
+            <span className="text-xs text-zinc-400">
               Turn {currentTurn}
             </span>
-            <span className="text-xs font-mono text-zinc-500 hidden sm:inline">{task.id}</span>
-            <div className="flex items-center gap-1.5 text-xs font-mono text-zinc-300">
-              <FolderGit2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-              <span className="font-semibold text-zinc-100 truncate max-w-[180px] sm:max-w-none">
-                {task.repo.owner}/{task.repo.repo}
-              </span>
-            </div>
-            <div className="flex items-center gap-1 text-[11px] font-mono text-zinc-400">
+            <div title={task.workingBranch} className="flex min-w-0 max-w-full items-center gap-1.5 text-xs font-mono text-zinc-400">
               <GitBranch className="w-3 h-3 text-zinc-500 shrink-0" />
               <span>{task.repo.branch}</span>
-              <span className="text-zinc-600">→</span>
-              <span className="text-blue-400">{task.workingBranch}</span>
+              {task.workingBranch && <span className="text-zinc-600">→</span>}
+              <span className="truncate text-accent">{task.workingBranch}</span>
             </div>
           </div>
 
@@ -365,30 +350,16 @@ export function TaskWorkspace({ task, onRefresh }: TaskWorkspaceProps) {
           </div>
         </div>
 
-        {/* Prompt Card */}
-        <div className="flex items-start gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-xl bg-[#0e0f15] border border-[#1f212c]">
-          <Sparkles className="w-3.5 h-3.5 text-blue-400 mt-0.5 shrink-0" />
-          <div className="flex-1 min-w-0">
-            <span className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-0.5">
-              Instruction Prompt ({task.model})
-            </span>
-            <p className="text-xs text-zinc-200 leading-relaxed font-sans line-clamp-3 sm:line-clamp-none">{task.prompt}</p>
-          </div>
-        </div>
-
         {/* Workspace Navigation Tabs */}
-        <div className="flex items-center gap-1.5 sm:gap-2 pt-2 border-t border-[#1c1d25] overflow-x-auto no-scrollbar">
+        <div role="group" aria-label="Task views" className="flex items-center gap-3 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab("stream")}
-            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0 ${
-              activeTab === "stream"
-                ? "bg-[#181a24] text-zinc-100 border border-[#2c2f3e] shadow-xs"
-                : "text-zinc-400 hover:text-zinc-200 hover:bg-[#12131b]"
-            }`}
+            aria-pressed={activeTab === "stream"}
+            className="cw-tab"
           >
             <Sparkles className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-            <span>Agent stream</span>
+            <span>Activity</span>
             {status === "running" && (
               <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
             )}
@@ -397,27 +368,21 @@ export function TaskWorkspace({ task, onRefresh }: TaskWorkspaceProps) {
           <button
             type="button"
             onClick={() => setActiveTab("terminal")}
-            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0 ${
-              activeTab === "terminal"
-                ? "bg-[#181a24] text-zinc-100 border border-[#2c2f3e] shadow-xs"
-                : "text-zinc-400 hover:text-zinc-200 hover:bg-[#12131b]"
-            }`}
+            aria-pressed={activeTab === "terminal"}
+            className="cw-tab"
           >
             <TerminalIcon className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-            <span>Raw terminal</span>
+            <span>Terminal</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("diff")}
-            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0 ${
-              activeTab === "diff"
-                ? "bg-[#181a24] text-zinc-100 border border-[#2c2f3e] shadow-xs"
-                : "text-zinc-400 hover:text-zinc-200 hover:bg-[#12131b]"
-            }`}
+            aria-pressed={activeTab === "diff"}
+            className="cw-tab"
           >
             <FileCode className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-            <span>Git diff</span>
+            <span>Changes</span>
             {currentDiff && (
               <span className="w-2 h-2 rounded-full bg-blue-400 inline-block" />
             )}

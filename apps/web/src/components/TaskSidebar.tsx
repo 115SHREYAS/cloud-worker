@@ -1,6 +1,7 @@
 "use client";
 
 import type { Task, TaskStatus, UserPublicProfile } from "@cloud-worker/shared";
+import { Brand } from "./Brand";
 import { Plus, KeyRound, RefreshCw, LogOut, X } from "lucide-react";
 
 interface TaskSidebarProps {
@@ -69,13 +70,7 @@ export function TaskSidebar({
       >
         {/* Brand Header */}
         <div className="flex items-center justify-between p-4 border-b border-zinc-800 bg-zinc-900/40">
-          <div className="flex items-center gap-2.5">
-            <img src="/logo.svg" alt="Cloud Worker" className="h-7 w-7 rounded-lg shadow-xs" />
-            <div>
-              <h1 className="text-sm font-semibold text-zinc-100">Cloud Worker</h1>
-              <span className="text-[10px] text-zinc-400 font-mono">Agent Control Plane</span>
-            </div>
-          </div>
+          <Brand />
 
           <div className="flex items-center gap-1">
             <button
