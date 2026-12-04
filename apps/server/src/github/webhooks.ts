@@ -1,7 +1,7 @@
 import { verify } from "@octokit/webhooks-methods";
 import type { TaskRepository } from "../db/repository";
 import type { TaskQueue } from "../queue/task-queue";
-import type { GitHubTokenManager } from "./token-manager";
+import { canWriteRepository, type GitHubTokenManager } from "./token-manager";
 import type { GitHubInstallation } from "@cloud-worker/shared";
 
 export interface HandleWebhookOptions {
@@ -26,7 +26,7 @@ export async function handleGitHubWebhook(
 ): Promise<WebhookResult> {
   const { event, signature, rawBody, secret, repository, taskQueue, tokenManager } = options;
 
-  // 1. Verify signature if webhook secret is configured or fail-closed in production
+  // Authenticate the delivery before reading event data.
   if (secret) {
     if (!signature) {
       throw new Error("Missing x-hub-signature-256 header");
@@ -35,8 +35,8 @@ export async function handleGitHubWebhook(
     if (!isValid) {
       throw new Error("Invalid x-hub-signature-256 signature");
     }
-  } else if (process.env.NODE_ENV === "production") {
-    throw new Error("GITHUB_WEBHOOK_SECRET must be configured in production");
+  } else {
+    throw new Error("GITHUB_WEBHOOK_SECRET must be configured");
   }
 
   const payload = JSON.parse(rawBody);
@@ -152,6 +152,15 @@ export async function handleGitHubWebhook(
         return { handled: false, message: "Missing repository information or task queue" };
       }
 
+      const commenterUser = payload.sender?.id ? await repository.getUserByGitHubId(payload.sender.id) : null;
+      if (!commenterUser || !installationId || !tokenManager?.isConfigured()) {
+        return { handled: true, action: "issue_comment.unauthorized" };
+      }
+      const client = await tokenManager.getInstallationOctokit(installationId);
+      if (!await canWriteRepository(client, owner, repo, commenterUser)) {
+        return { handled: true, action: "issue_comment.unauthorized" };
+      }
+
       // Extract model override if provided in comment: e.g. --model=codex or --model=claude-3-5-sonnet-20241022
       let model = "codex";
       let cleanPrompt = prompt;
@@ -160,10 +169,9 @@ export async function handleGitHubWebhook(
         model = modelFlag[1];
         cleanPrompt = prompt.replace(modelFlag[0], "").trim();
       } else {
-        const commenterUser = payload.sender?.id ? await repository.getUserByGitHubId(payload.sender.id) : null;
-        if (commenterUser?.defaultModel) {
+        if (commenterUser.defaultModel) {
           model = commenterUser.defaultModel;
-        } else if (commenterUser) {
+        } else {
           // Pick the harness the commenter personally connected; never probe shared
           // "default" accounts or operator env keys
           const hasClaude = await repository.hasAuthSession("claude", commenterUser.id);
@@ -176,12 +184,6 @@ export async function handleGitHubWebhook(
 
       if (model === "claude-3-7-sonnet-20250219") {
         model = "claude-3-5-sonnet-20241022";
-      }
-
-      let userId: string | undefined;
-      if (payload.sender?.id) {
-        const u = await repository.getUserByGitHubId(payload.sender.id);
-        if (u) userId = u.id;
       }
 
       const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -199,7 +201,7 @@ export async function handleGitHubWebhook(
           model,
         },
         workingBranch,
-        userId,
+        commenterUser.id,
       );
 
       await taskQueue.enqueue(task.id);

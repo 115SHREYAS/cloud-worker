@@ -67,6 +67,19 @@ export function loadConfig(env = process.env): ServerEnvironment {
 
   const config = result.data;
 
+  const sampleSecrets = [
+    "cloud-worker-session-secret-change-in-prod",
+    "cloud-worker-local-dev-secret-key-32bytes",
+    "change-this-to-a-secure-random-string-at-least-32-chars",
+    "change-this-to-a-secure-encryption-key-for-credentials",
+    "your_webhook_secret_here",
+  ];
+  for (const key of ["SESSION_SECRET", "ENCRYPTION_KEY", "GITHUB_WEBHOOK_SECRET"] as const) {
+    if (config[key] && sampleSecrets.includes(config[key])) {
+      throw new Error(`Replace the public example value for ${key} before starting the server`);
+    }
+  }
+
   // Production security validations
   if (config.NODE_ENV === "production") {
     if (!config.E2B_API_KEY) {
@@ -96,6 +109,10 @@ export function loadConfig(env = process.env): ServerEnvironment {
           `Generate each with: openssl rand -hex 32`,
       );
     }
+  }
+
+  if (config.DATABASE_URL && (!config.ENCRYPTION_KEY || config.ENCRYPTION_KEY.length < 32)) {
+    throw new Error("ENCRYPTION_KEY (min 32 chars) is required for persistent credential storage");
   }
 
   return config;

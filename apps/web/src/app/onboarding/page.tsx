@@ -15,12 +15,9 @@ import {
   linkGitHubInstallation,
   saveUserCredentials,
   updateOnboarding,
-  detectLocalProviderCredentials,
-  importLocalProviderCredentials,
   startProviderLoginFlow,
   fetchProviderFlowStatus,
   cancelProviderLoginFlow,
-  type DetectedProviderAuth,
   type ProviderAuthFlow,
 } from "../../lib/api";
 import {
@@ -90,8 +87,6 @@ function OnboardingWizard() {
   const [credentialValue, setCredentialValue] = useState("");
   const [savingCredentials, setSavingCredentials] = useState(false);
   const [credentialError, setCredentialError] = useState<string | null>(null);
-  const [detectedAuths, setDetectedAuths] = useState<DetectedProviderAuth[]>([]);
-  const [isImportingLocal, setIsImportingLocal] = useState(false);
   const [activeFlow, setActiveFlow] = useState<ProviderAuthFlow | null>(null);
   const [isStartingFlow, setIsStartingFlow] = useState(false);
   const [showManualPaste, setShowManualPaste] = useState(false);
@@ -250,13 +245,6 @@ function OnboardingWizard() {
     };
   }, [currentStep, refreshGitHubState]);
 
-  // Auto-detect local host credentials when reaching Step 3
-  useEffect(() => {
-    if (currentStep === 3) {
-      detectLocalProviderCredentials().then(setDetectedAuths).catch(() => {});
-    }
-  }, [currentStep]);
-
   // Polling for active onboarding login flow
   useEffect(() => {
     if (!activeFlow || activeFlow.phase === "succeeded" || activeFlow.phase === "failed" || activeFlow.phase === "cancelled") {
@@ -282,19 +270,6 @@ function OnboardingWizard() {
 
     return () => clearInterval(interval);
   }, [activeFlow, finishOnboarding]);
-
-  const handleImportLocal = async (prov: "codex" | "claude") => {
-    setCredentialError(null);
-    setIsImportingLocal(true);
-    try {
-      await importLocalProviderCredentials(prov);
-      await finishOnboarding();
-    } catch (err) {
-      setCredentialError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsImportingLocal(false);
-    }
-  };
 
   const handleStartSignIn = async () => {
     setCredentialError(null);
@@ -736,39 +711,6 @@ function OnboardingWizard() {
 
                 {authMode === "subscription" ? (
                   <div className="space-y-4 pt-2">
-                    {/* 1. Local Auto-Detection Banner */}
-                    {detectedAuths.find((d) => d.provider === selectedProvider) && (
-                      <div className="rounded-xl border border-blue-500/30 bg-blue-950/20 p-4 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <Sparkles className="h-4 w-4 text-blue-400" />
-                            <span className="text-xs font-semibold text-blue-200">
-                              {detectedAuths.find((d) => d.provider === selectedProvider)?.planName} Detected Locally
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-mono text-blue-400/80 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
-                            {detectedAuths.find((d) => d.provider === selectedProvider)?.source}
-                          </span>
-                        </div>
-                        <p className="text-xs text-zinc-300 leading-relaxed">
-                          Found a signed-in {selectedProvider === "codex" ? "Codex" : "Claude Code"} session on this computer
-                          {detectedAuths.find((d) => d.provider === selectedProvider)?.email
-                            ? ` (${detectedAuths.find((d) => d.provider === selectedProvider)?.email})`
-                            : ""}
-                          . Use it to connect.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => handleImportLocal(selectedProvider)}
-                          disabled={isImportingLocal}
-                          className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium cursor-pointer transition-colors shadow-xs shadow-blue-500/20 disabled:opacity-50"
-                        >
-                          {isImportingLocal ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                          <span>Use this session</span>
-                        </button>
-                      </div>
-                    )}
-
                     {/* 2. Interactive Browser Sign-In Card */}
                     {!activeFlow ? (
                       <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">

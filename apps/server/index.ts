@@ -25,7 +25,7 @@ async function bootstrap() {
       console.warn("[github] Startup installation sync failed:", err);
     });
   } else {
-    console.log("[github] GitHub App not configured. Running in token fallback / demo mode.");
+    console.log("[github] GitHub App not configured. Private repositories and pull requests are disabled.");
   }
 
   // 5. Initialize task worker with hard timeout guard and BullMQ/Direct queue

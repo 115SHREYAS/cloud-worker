@@ -458,8 +458,8 @@ export class AgentSession {
       env.ANTHROPIC_BASE_URL = this.config.anthropicBaseUrl || process.env.ANTHROPIC_BASE_URL!;
     }
 
-    if (this.config.anthropicAuthToken || process.env.ANTHROPIC_AUTH_TOKEN) {
-      env.ANTHROPIC_AUTH_TOKEN = this.config.anthropicAuthToken || process.env.ANTHROPIC_AUTH_TOKEN!;
+    if (this.config.anthropicAuthToken) {
+      env.ANTHROPIC_AUTH_TOKEN = this.config.anthropicAuthToken;
       if (!env.ANTHROPIC_API_KEY) {
         env.ANTHROPIC_API_KEY = "";
       }
@@ -470,8 +470,6 @@ export class AgentSession {
       if (!trimmed.startsWith("{")) {
         env.CLAUDE_CODE_OAUTH_TOKEN = trimmed.replace(/^CLAUDE_CODE_OAUTH_TOKEN\s*=\s*/i, "").trim();
       }
-    } else if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
-      env.CLAUDE_CODE_OAUTH_TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN;
     }
 
     if (this.config.model && this.config.model !== "claude" && this.config.model !== "codex") {
@@ -613,16 +611,14 @@ export class AgentSession {
         if (!trimmed.startsWith("{")) {
           env.CLAUDE_CODE_OAUTH_TOKEN = trimmed.replace(/^CLAUDE_CODE_OAUTH_TOKEN\s*=\s*/i, "").trim();
         }
-      } else if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
-        env.CLAUDE_CODE_OAUTH_TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN;
       }
 
       if (this.config.anthropicBaseUrl || process.env.ANTHROPIC_BASE_URL) {
         env.ANTHROPIC_BASE_URL = this.config.anthropicBaseUrl || process.env.ANTHROPIC_BASE_URL!;
       }
 
-      if (this.config.anthropicAuthToken || process.env.ANTHROPIC_AUTH_TOKEN) {
-        env.ANTHROPIC_AUTH_TOKEN = this.config.anthropicAuthToken || process.env.ANTHROPIC_AUTH_TOKEN!;
+      if (this.config.anthropicAuthToken) {
+        env.ANTHROPIC_AUTH_TOKEN = this.config.anthropicAuthToken;
         if (!env.ANTHROPIC_API_KEY) {
           env.ANTHROPIC_API_KEY = "";
         }
