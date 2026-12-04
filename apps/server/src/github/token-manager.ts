@@ -13,11 +13,21 @@ interface CachedToken {
   expiresAtMs: number;
 }
 
+export async function canWriteRepository(
+  client: Octokit,
+  owner: string,
+  repo: string,
+  user: { username: string; githubId: number },
+): Promise<boolean> {
+  const { data } = await client.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username: user.username });
+  return data.user?.id === user.githubId && ["admin", "maintain", "write"].includes(data.permission);
+}
+
 export class GitHubTokenManager {
   private readonly appId?: number;
   private readonly privateKey?: string;
   private readonly authStrategy?: ReturnType<typeof createAppAuth>;
-  private readonly tokenCache = new Map<number, CachedToken>();
+  private readonly tokenCache = new Map<string, CachedToken>();
 
   constructor(config?: GitHubAppConfig) {
     const rawAppId =
@@ -43,32 +53,27 @@ export class GitHubTokenManager {
     return this.appId;
   }
 
-  public async getInstallationToken(installationId: number): Promise<string> {
+  public async getInstallationToken(installationId: number, repositoryName?: string): Promise<string> {
     const now = Date.now();
-    const cached = this.tokenCache.get(installationId);
+    const cacheKey = JSON.stringify([installationId, repositoryName]);
+    const cached = this.tokenCache.get(cacheKey);
     // Refresh token if expiring within 5 minutes
     if (cached && cached.expiresAtMs - now > 5 * 60 * 1000) {
       return cached.token;
     }
 
     if (!this.authStrategy) {
-      // Check fallback personal access token if App credentials not configured
-      const fallbackToken = process.env.GITHUB_TOKEN;
-      if (fallbackToken) {
-        return fallbackToken;
-      }
-      throw new Error(
-        "GitHub App is not configured (missing GITHUB_APP_ID or GITHUB_APP_PRIVATE_KEY) and no GITHUB_TOKEN fallback available",
-      );
+      throw new Error("GitHub App is not configured");
     }
 
     const auth = await this.authStrategy({
       type: "installation",
       installationId,
+      ...(repositoryName && { repositoryNames: [repositoryName], permissions: { contents: "write" as const } }),
     });
 
     const expiresAtMs = auth.expiresAt ? new Date(auth.expiresAt).getTime() : now + 55 * 60 * 1000;
-    this.tokenCache.set(installationId, {
+    this.tokenCache.set(cacheKey, {
       token: auth.token,
       expiresAtMs,
     });

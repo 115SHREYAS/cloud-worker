@@ -6,12 +6,9 @@ import {
   fetchAuthStatus,
   saveUserCredentials,
   saveAuthSession,
-  detectLocalProviderCredentials,
-  importLocalProviderCredentials,
   startProviderLoginFlow,
   fetchProviderFlowStatus,
   cancelProviderLoginFlow,
-  type DetectedProviderAuth,
   type ProviderAuthFlow,
 } from "../lib/api";
 import {
@@ -94,7 +91,6 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
     codex: null,
     claude: null,
   });
-  const [detectedAuths, setDetectedAuths] = useState<DetectedProviderAuth[]>([]);
   const [connectingProvider, setConnectingProvider] = useState<Provider | null>(null);
   const [activeFlow, setActiveFlow] = useState<ProviderAuthFlow | null>(null);
   const [apiKey, setApiKey] = useState("");
@@ -108,16 +104,14 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const refreshStatus = async () => {
-    const [codex, claude, detected] = await Promise.all([
+    const [codex, claude] = await Promise.all([
       fetchAuthStatus("codex").catch((): StatusInfo => ({ configured: false })),
       fetchAuthStatus("claude").catch((): StatusInfo => ({ configured: false })),
-      detectLocalProviderCredentials().catch(() => []),
     ]);
     setStatuses({
       codex: { configured: codex.configured, authMode: codex.authMode },
       claude: { configured: claude.configured, authMode: claude.authMode },
     });
-    setDetectedAuths(detected);
   };
 
   useEffect(() => {
@@ -242,21 +236,6 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
     setActiveFlow(null);
   };
 
-  const handleImportLocal = async (prov: Provider) => {
-    setErrorMsg(null);
-    setIsBusy(true);
-    try {
-      await importLocalProviderCredentials(prov);
-      setSuccessMsg(`Connected ${PROVIDER_META[prov].name} from your local CLI session.`);
-      setConnectingProvider(null);
-      await refreshStatus();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
   const saveCredential = async (prov: Provider, authMode: "subscription" | "api_key", credential: string) => {
     try {
       await saveUserCredentials({ provider: prov, authMode, credential });
@@ -338,7 +317,6 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
 
   const renderConnectPanel = (prov: Provider) => {
     const meta = PROVIDER_META[prov];
-    const detected = detectedAuths.find((d) => d.provider === prov && d.available && d.hasToken);
 
     return (
       <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-4">
@@ -447,38 +425,6 @@ export function SettingsModal({ isOpen, onClose, currentUser, onSignOut }: Setti
             </div>
           ) : null}
         </div>
-
-        {/* Method 2: detected local CLI session */}
-        {detected && (
-          <div className="rounded-lg border border-blue-500/30 bg-blue-950/20 p-3 space-y-2.5">
-            <div className="flex items-start gap-2.5">
-              <span className="mt-0.5 flex items-center justify-center w-6 h-6 rounded-md bg-blue-500/10 text-blue-400 border border-blue-500/20 shrink-0">
-                <Sparkles className="w-3 h-3" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-xs font-medium text-blue-200">{detected.planName || "Local session"} detected</p>
-                  <span className="text-[10px] font-mono text-blue-400/80 bg-blue-500/10 px-1.5 py-0.5 rounded border border-blue-500/20">
-                    {detected.source}
-                  </span>
-                </div>
-                <p className="text-[11px] text-zinc-300 leading-relaxed mt-0.5">
-                  An active {meta.subscriptionLabel} session{detected.email ? ` (${detected.email})` : ""} was found on this
-                  machine. Connect with one click.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => handleImportLocal(prov)}
-              disabled={isBusy}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium cursor-pointer transition-colors shadow-xs disabled:opacity-50"
-            >
-              {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              <span>Import local session</span>
-            </button>
-          </div>
-        )}
 
         {/* Method 3: API key */}
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 space-y-2.5">

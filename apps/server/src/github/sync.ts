@@ -37,7 +37,7 @@ export async function syncGitHubInstallations(
   userId?: string,
 ): Promise<GitHubInstallation[]> {
   if (!tokenManager || !tokenManager.isConfigured()) {
-    return repo.listInstallations();
+    return userId ? [] : repo.listInstallations();
   }
 
   try {
@@ -47,7 +47,7 @@ export async function syncGitHubInstallations(
     const appSlug = process.env.GITHUB_APP_SLUG || "cloud-worker-app";
     const synced: GitHubInstallation[] = [];
 
-    let targetUser = userId ? await repo.getUser(userId) : null;
+    const targetUser = userId ? await repo.getUser(userId) : null;
 
     for (const inst of installations) {
       const accountInfo = extractAccountInfo(inst.account);
@@ -68,19 +68,14 @@ export async function syncGitHubInstallations(
       // own GitHub account. Never link by "only installation exists" — in a
       // multi-tenant deployment that hands every new user the first account's
       // repositories.
-      const matchesUsername =
-        targetUser?.username &&
-        inst.account?.login &&
-        targetUser.username.toLowerCase() === inst.account.login.toLowerCase();
-
-      if (userId && matchesUsername) {
+      if (userId && targetUser && inst.account?.type === "User" && targetUser.githubId === inst.account.id) {
         await repo.linkUserInstallation(userId, inst.id);
       }
     }
 
-    return synced;
+    return userId ? repo.listUserInstallations(userId) : synced;
   } catch (err) {
     console.warn("[github] Failed to sync installations from GitHub API:", err);
-    return repo.listInstallations();
+    return userId ? [] : repo.listInstallations();
   }
 }

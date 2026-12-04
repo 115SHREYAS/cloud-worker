@@ -12,13 +12,10 @@ function fakeSetupTokenManager(): GitHubTokenManager {
     getAppOctokit: () => ({
       rest: {
         apps: {
-          getInstallation: async ({ installation_id }: { installation_id: number }) => ({
+          getUserInstallation: async () => ({
             data: {
-              id: installation_id,
-              account:
-                installation_id === 322
-                  ? { login: "setup-tester", type: "User" }
-                  : { login: "victim", type: "User" },
+              id: 322,
+              account: { id: 12, login: "setup-tester", type: "User" },
               repository_selection: "all",
               created_at: "2026-01-01T00:00:00Z",
               updated_at: "2026-01-01T00:00:00Z",
@@ -344,7 +341,7 @@ describe("Phase 6 Security & Hardening Controls", () => {
     }
   });
 
-  it("links installations to a user only when the account login matches", async () => {
+  it("links installations to a user only when the GitHub account ID matches", async () => {
     const repo = new MemoryTaskRepository();
     await repo.upsertUser({
       id: "usr_bob",
@@ -362,7 +359,7 @@ describe("Phase 6 Security & Hardening Controls", () => {
     const installations = [
       {
         id: 501,
-        account: { login: "alice", type: "User" },
+        account: { id: 43, login: "alice", type: "User" },
         repository_selection: "all",
         created_at: "2026-01-01T00:00:00Z",
         updated_at: "2026-01-01T00:00:00Z",
@@ -406,6 +403,7 @@ describe("Phase 6 Security & Hardening Controls", () => {
     const baseUrl = `http://localhost:${server.port}`;
     const token = createSessionToken({
       sub: "usr_setup_test",
+      githubId: 12,
       username: "setup-tester",
       email: "s@example.com",
       avatarUrl: "",

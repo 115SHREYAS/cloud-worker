@@ -52,13 +52,7 @@ describe("GitHub App Integration (Phase 5)", () => {
       process.env.GITHUB_APP_ID = originalAppId;
     }
 
-    // In environment where GITHUB_TOKEN might be set or not
-    if (process.env.GITHUB_TOKEN) {
-      const token = await manager.getInstallationToken(12345);
-      expect(token).toBe(process.env.GITHUB_TOKEN);
-    } else {
-      expect(manager.getInstallationToken(12345)).rejects.toThrow("GitHub App is not configured");
-    }
+    await expect(manager.getInstallationToken(12345)).rejects.toThrow("GitHub App is not configured");
   });
 
   it("handles webhook signature verification and installation events", async () => {
@@ -125,9 +119,22 @@ describe("GitHub App Integration (Phase 5)", () => {
     expect(savedInstall?.accountLogin).toBe("octocat-org");
     expect(savedInstall?.accountType).toBe("Organization");
 
+    await repo.upsertUser({
+      id: "usr_42", githubId: 42, username: "contributor", email: "dev@example.com",
+      avatarUrl: "", defaultModel: "codex", defaultAuthMode: "subscription", onboardingCompleted: true,
+    });
+    let permission = "write";
+    const tokenManager = {
+      isConfigured: () => true,
+      getInstallationOctokit: async () => ({ rest: {
+        repos: { getCollaboratorPermissionLevel: async () => ({ data: { user: { id: 42 }, permission } }) },
+        issues: { createComment: async () => ({}) },
+      } }),
+    } as unknown as GitHubTokenManager;
     // 4. Handles authorized issue_comment trigger
     const commentPayload = JSON.stringify({
       action: "created",
+      sender: { id: 42 },
       issue: {
         number: 42,
         title: "Bug in parser",
@@ -151,6 +158,7 @@ describe("GitHub App Integration (Phase 5)", () => {
       secret,
       repository: repo,
       taskQueue: queue,
+      tokenManager,
     });
 
     expect(commentResult.handled).toBe(true);
@@ -168,6 +176,7 @@ describe("GitHub App Integration (Phase 5)", () => {
     // 4b. Handles @cloud-worker-app: with punctuation
     const appSlugCommentPayload = JSON.stringify({
       action: "created",
+      sender: { id: 42 },
       issue: { number: 43, title: "Refactor auth" },
       comment: {
         body: "@cloud-worker-app: refactor the jwt verification to support public keys",
@@ -184,13 +193,22 @@ describe("GitHub App Integration (Phase 5)", () => {
       secret,
       repository: repo,
       taskQueue: queue,
+      tokenManager,
     });
     expect(appSlugResult.handled).toBe(true);
     expect(appSlugResult.action).toBe("issue_comment.dispatched");
 
+    permission = "read";
+    const readOnlyResult = await handleGitHubWebhook({
+      event: "issue_comment", signature: appSlugCommentSig, rawBody: appSlugCommentPayload,
+      secret, repository: repo, taskQueue: queue, tokenManager,
+    });
+    expect(readOnlyResult.action).toBe("issue_comment.unauthorized");
+
     // 5. Rejects unauthorized commenter
     const unauthorizedPayload = JSON.stringify({
       action: "created",
+      sender: { id: 42 },
       issue: { number: 42 },
       comment: {
         body: "@cloud-worker fix this test",
@@ -207,6 +225,7 @@ describe("GitHub App Integration (Phase 5)", () => {
       secret,
       repository: repo,
       taskQueue: queue,
+      tokenManager,
     });
     expect(unauthorizedResult.action).toBe("issue_comment.unauthorized");
 
@@ -228,6 +247,7 @@ describe("GitHub App Integration (Phase 5)", () => {
       secret,
       repository: repo,
       taskQueue: queue,
+      tokenManager,
     });
     expect(botResult.action).toBe("issue_comment.bot_ignored");
 
@@ -276,25 +296,10 @@ describe("GitHub App Integration (Phase 5)", () => {
     const baseUrl = `http://localhost:${server.port}`;
 
     try {
-      // Test /api/github/status
-      const statusRes = await fetch(`${baseUrl}/api/github/status`);
-      expect(statusRes.status).toBe(200);
-      const statusData = (await statusRes.json()) as { configured: boolean };
-      expect(typeof statusData.configured).toBe("boolean");
-
-      // Test /api/github/installations
-      const instRes = await fetch(`${baseUrl}/api/github/installations`);
-      expect(instRes.status).toBe(200);
-      const instData = (await instRes.json()) as { installations: Array<{ id: number; accountLogin: string }> };
-      expect(instData.installations.length).toBe(1);
-      expect(instData.installations[0]?.id).toBe(554433);
-      expect(instData.installations[0]?.accountLogin).toBe("acme-test");
-
-      // Test /api/github/repositories
-      const reposRes = await fetch(`${baseUrl}/api/github/repositories`);
-      expect(reposRes.status).toBe(200);
-      const reposData = (await reposRes.json()) as { repositories: unknown[] };
-      expect(Array.isArray(reposData.repositories)).toBe(true);
+      for (const path of ["status", "installations", "repositories", "setup"]) {
+        const res = await fetch(`${baseUrl}/api/github/${path}`, { redirect: "manual" });
+        expect(res.status).toBe(401);
+      }
     } finally {
       server.stop();
     }

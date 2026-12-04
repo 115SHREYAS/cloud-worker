@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   CreateTaskInputSchema,
   SaveCredentialsInputSchema,
@@ -12,7 +13,7 @@ import type { EventBus } from "./events/event-bus.ts";
 import { dedupeReplayOverlap } from "./events/replay.ts";
 import type { TaskQueue } from "./queue/task-queue.ts";
 import type { GitHubTokenManager } from "./github/token-manager.ts";
-import { handleGitHubWebhook, syncGitHubInstallations, extractAccountInfo } from "./github/index.ts";
+import { handleGitHubWebhook, extractAccountInfo } from "./github/index.ts";
 import { verify } from "@octokit/webhooks-methods";
 import { RateLimiter } from "./security/rate-limiter.ts";
 import {
@@ -47,6 +48,7 @@ function buildCorsHeaders(origin: string | null): Record<string, string> {
     .filter(Boolean);
 
   const headers: Record<string, string> = {
+    "Cache-Control": "private, no-store",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, Cookie",
     "Access-Control-Allow-Credentials": "true",
@@ -62,20 +64,8 @@ function buildCorsHeaders(origin: string | null): Record<string, string> {
   return headers;
 }
 
-function resolveClientOrigin(req: Request, url: URL): string {
-  const rawAppUrl = process.env.APP_URL?.trim();
-  if (rawAppUrl && rawAppUrl !== "undefined") {
-    return rawAppUrl.replace(/\/+$/, "");
-  }
-  const forwardedHost = req.headers.get("x-forwarded-host");
-  const forwardedProto = req.headers.get("x-forwarded-proto") || "http";
-  if (forwardedHost) {
-    return `${forwardedProto}://${forwardedHost}`;
-  }
-  if (url.port === "3001") {
-    return "http://localhost:3000";
-  }
-  return url.origin;
+function resolveClientOrigin(): string {
+  return (process.env.APP_URL || "http://localhost:3000").replace(/\/+$/, "");
 }
 
 function getCurrentUserSession(req: Request): SessionPayload | null {
@@ -114,6 +104,28 @@ export function createServer(options: ServerOptions) {
   const taskLimiter = options.taskLimiter ?? new RateLimiter({ windowMs: 60_000, maxRequests: 20 });
   const webhookLimiter = options.webhookLimiter ?? new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
 
+  async function ownedInstallations(session: SessionPayload): Promise<GitHubInstallation[]> {
+    if (!session.githubId || !tokenManager?.isConfigured()) return [];
+    try {
+      const { data } = await tokenManager.getAppOctokit().rest.apps.getUserInstallation({ username: session.username });
+      if (!data.account || !("type" in data.account) || data.account.type !== "User" || data.account.id !== session.githubId) return [];
+      const installation: GitHubInstallation = {
+        id: data.id,
+        accountLogin: extractAccountInfo(data.account).login,
+        accountType: "User",
+        repositorySelection: data.repository_selection === "selected" ? "selected" : "all",
+        createdAt: data.created_at,
+        updatedAt: data.updated_at,
+      };
+      await repo.saveInstallation(installation);
+      return [installation];
+    } catch (error) {
+      if (error instanceof Error && "status" in error && error.status === 404) return [];
+      throw error;
+    }
+  }
+
+  const loginLimiter = new RateLimiter({ windowMs: 15 * 60_000, maxRequests: 5 });
   const server = Bun.serve({
     port,
     async fetch(req: Request): Promise<Response> {
@@ -131,6 +143,9 @@ export function createServer(options: ServerOptions) {
       }
 
       try {
+        if (req.headers.has("origin") && method !== "GET" && !CORS_HEADERS["Access-Control-Allow-Origin"]) {
+          return Response.json({ error: "Origin is not allowed" }, { status: 403, headers: CORS_HEADERS });
+        }
         const session = getCurrentUserSession(req);
 
         // Health check
@@ -159,8 +174,7 @@ export function createServer(options: ServerOptions) {
         // Create task (authenticated users only)
         if (path === "/api/tasks" && method === "POST") {
           if (!session) return unauthorized(CORS_HEADERS);
-          const clientIp = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-          const limitCheck = taskLimiter.check(clientIp);
+          const limitCheck = taskLimiter.check(session.sub);
           if (!limitCheck.allowed) {
             return Response.json(
               { error: "Too many task creation requests. Please try again later." },
@@ -197,7 +211,7 @@ export function createServer(options: ServerOptions) {
           // account — otherwise any authenticated user could clone another
           // account's private repositories into a sandbox they watch.
           if (input.repo.installationId) {
-            const userInstalls = await repo.listUserInstallations(session.sub);
+            const userInstalls = await ownedInstallations(session);
             if (!userInstalls.some((i) => i.id === input.repo.installationId)) {
               return Response.json(
                 {
@@ -463,8 +477,7 @@ export function createServer(options: ServerOptions) {
             return Response.json(
               {
                 configured: false,
-                message: "GITHUB_CLIENT_ID not configured. Set GITHUB_CLIENT_ID in .env or use guest login.",
-                authUrl: "/login?demo=true",
+                message: "GITHUB_CLIENT_ID not configured. Configure GitHub OAuth to sign in.",
               },
               { headers: CORS_HEADERS },
             );
@@ -474,8 +487,8 @@ export function createServer(options: ServerOptions) {
           // cookie; the callback rejects the exchange unless it round-trips
           const state = randomBytes(16).toString("hex");
           // Deterministic public origin when APP_URL is set (e.g. https://app.yourdomain.com);
-          // falls back to proxy headers / request origin for local development
-          const clientOrigin = resolveClientOrigin(req, url);
+          // defaults to the local dashboard for development
+          const clientOrigin = resolveClientOrigin();
           const redirectUri = `${clientOrigin}/api/auth/callback/github`;
           const githubAuthUrl = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=read:user,user:email&state=${state}`;
 
@@ -494,8 +507,8 @@ export function createServer(options: ServerOptions) {
           const clientId = process.env.GITHUB_CLIENT_ID;
           const clientSecret = process.env.GITHUB_CLIENT_SECRET;
           // Deterministic public origin when APP_URL is set (e.g. https://app.yourdomain.com);
-          // falls back to proxy headers / request origin for local development
-          const clientOrigin = resolveClientOrigin(req, url);
+          // defaults to the local dashboard for development
+          const clientOrigin = resolveClientOrigin();
 
           if (!code || !clientId || !clientSecret) {
             return Response.redirect(`${clientOrigin}/login?error=missing_oauth_code`, 302);
@@ -539,7 +552,13 @@ export function createServer(options: ServerOptions) {
                 "User-Agent": "Cloud-Worker",
               },
             });
-            const ghUser = (await userRes.json()) as { id: number; login: string; avatar_url: string; email?: string };
+            if (!userRes.ok) return Response.redirect(`${clientOrigin}/login?error=oauth_failed`, 302);
+            const ghUser = z.object({
+              id: z.number().int().positive(),
+              login: z.string().min(1),
+              avatar_url: z.string().url(),
+              email: z.string().nullish(),
+            }).parse(await userRes.json());
 
             let primaryEmail = ghUser.email;
             if (!primaryEmail) {
@@ -551,7 +570,7 @@ export function createServer(options: ServerOptions) {
                   },
                 });
                 const emails = (await emailsRes.json()) as Array<{ email: string; primary: boolean; verified: boolean }>;
-                primaryEmail = emails.find((e) => e.primary && e.verified)?.email || emails[0]?.email;
+                primaryEmail = emails.find((e) => e.primary && e.verified)?.email;
               } catch {
                 // Ignore email fetch failure
               }
@@ -572,17 +591,6 @@ export function createServer(options: ServerOptions) {
               defaultAuthMode: existingUser?.defaultAuthMode || "subscription",
               onboardingCompleted: existingUser?.onboardingCompleted ?? false,
             });
-
-            // Link existing installations belonging to this GitHub username
-            let allInstalls = await repo.listInstallations();
-            if (allInstalls.length === 0 && tokenManager && tokenManager.isConfigured()) {
-              allInstalls = await syncGitHubInstallations(repo, tokenManager, user.id);
-            }
-            for (const inst of allInstalls) {
-              if (inst.accountLogin.toLowerCase() === ghUser.login.toLowerCase()) {
-                await repo.linkUserInstallation(user.id, inst.id);
-              }
-            }
 
             const sessionToken = createSessionToken({
               sub: user.id,
@@ -605,77 +613,6 @@ export function createServer(options: ServerOptions) {
             console.error("[server] OAuth callback error:", oauthErr);
             return Response.redirect(`${clientOrigin}/login?error=oauth_internal_error`, 302);
           }
-        }
-
-        // Local development/guest login (disabled outside development; would otherwise
-        // let anyone mint a session for an arbitrary username)
-        if (path === "/api/auth/dev-login" && method === "POST") {
-          if (process.env.NODE_ENV === "production") {
-            return Response.json({ error: "Not Found" }, { status: 404, headers: CORS_HEADERS });
-          }
-
-          let body: { username?: string; email?: string } = {};
-          try {
-            body = (await req.json()) as { username?: string; email?: string };
-          } catch {
-            // Default payload
-          }
-
-          const username = body.username?.trim() || "developer";
-          const email = body.email?.trim() || `${username}@cloudworker.local`;
-          const githubId = Math.abs(username.split("").reduce((acc, c) => (acc << 5) - acc + c.charCodeAt(0), 0)) || 10001;
-          const avatarUrl = `https://avatars.githubusercontent.com/u/${githubId}?v=4`;
-
-          const existingUser =
-            (await repo.getUserByGitHubId(githubId)) || (await repo.getUser(`usr_${githubId}`));
-          const user = await repo.upsertUser({
-            id: existingUser ? existingUser.id : `usr_${githubId}`,
-            githubId,
-            username,
-            email,
-            avatarUrl,
-            defaultModel: existingUser?.defaultModel || "codex",
-            defaultAuthMode: existingUser?.defaultAuthMode || "subscription",
-            onboardingCompleted: existingUser?.onboardingCompleted ?? false,
-          });
-
-          let allInstalls = await repo.listInstallations();
-          if (allInstalls.length === 0 && tokenManager && tokenManager.isConfigured()) {
-            allInstalls = await syncGitHubInstallations(repo, tokenManager, user.id);
-          }
-          for (const inst of allInstalls) {
-            await repo.linkUserInstallation(user.id, inst.id);
-          }
-
-          // Auto-import local host credentials for this dev user if available
-          try {
-            const detected = await providerAuthRelay.detectLocalCredentials();
-            for (const d of detected) {
-              if (d.available) {
-                await providerAuthRelay.importLocalCredentials(repo, d.provider, user.id);
-              }
-            }
-          } catch {
-            // Ignore
-          }
-
-          const sessionToken = createSessionToken({
-            sub: user.id,
-            githubId: user.githubId,
-            username: user.username,
-            email: user.email,
-            avatarUrl: user.avatarUrl,
-          });
-
-          return Response.json(
-            { ok: true, user, token: sessionToken },
-            {
-              headers: {
-                ...CORS_HEADERS,
-                "Set-Cookie": createSessionCookie(sessionToken),
-              },
-            },
-          );
         }
 
         // Current user session check
@@ -779,53 +716,9 @@ export function createServer(options: ServerOptions) {
           return Response.json({ ok: true, provider, authMode }, { headers: CORS_HEADERS });
         }
 
-        // Detect local host credentials for Claude Code or Codex (dev only:
-        // reveals the server host's credential state to whoever is logged in)
-        if (path === "/api/auth/provider/detect" && method === "GET") {
-          if (process.env.NODE_ENV === "production") {
-            return Response.json({ error: "Not Found" }, { status: 404, headers: CORS_HEADERS });
-          }
-          if (!session) return unauthorized(CORS_HEADERS);
-          try {
-            const detected = await providerAuthRelay.detectLocalCredentials();
-            return Response.json({ detected }, { headers: CORS_HEADERS });
-          } catch (err) {
-            console.error("[server] Failed to detect local credentials:", err);
-            return Response.json({ detected: [] }, { headers: CORS_HEADERS });
-          }
-        }
-
-        // Import detected local credentials directly into user account (dev only:
-        // in production this would copy the host operator's credentials into
-        // any requesting user's account)
-        if (path === "/api/auth/provider/import-local" && method === "POST") {
-          if (process.env.NODE_ENV === "production") {
-            return Response.json({ error: "Not Found" }, { status: 404, headers: CORS_HEADERS });
-          }
-
-          let body: { provider?: string } = {};
-          try {
-            body = (await req.json()) as { provider?: string };
-          } catch {
-            return Response.json({ error: "Invalid JSON body" }, { status: 400, headers: CORS_HEADERS });
-          }
-
-          if (!session) return unauthorized(CORS_HEADERS);
-
-          if (body.provider !== "codex" && body.provider !== "claude") {
-            return Response.json({ error: "Provider must be 'codex' or 'claude'" }, { status: 400, headers: CORS_HEADERS });
-          }
-
-          try {
-            const result = await providerAuthRelay.importLocalCredentials(repo, body.provider as AgentProvider, session.sub);
-            return Response.json(result, { headers: CORS_HEADERS });
-          } catch (err) {
-            return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400, headers: CORS_HEADERS });
-          }
-        }
-
         // Start interactive device/browser OAuth login flow
         if (path === "/api/auth/provider/start-login" && method === "POST") {
+          if (!session) return unauthorized(CORS_HEADERS);
           let body: { provider?: string } = {};
           try {
             body = (await req.json()) as { provider?: string };
@@ -833,17 +726,20 @@ export function createServer(options: ServerOptions) {
             return Response.json({ error: "Invalid JSON body" }, { status: 400, headers: CORS_HEADERS });
           }
 
-          if (!session) return unauthorized(CORS_HEADERS);
-
           if (body.provider !== "codex" && body.provider !== "claude") {
             return Response.json({ error: "Provider must be 'codex' or 'claude'" }, { status: 400, headers: CORS_HEADERS });
+          }
+
+          if (!loginLimiter.check(session.sub).allowed) {
+            return Response.json({ error: "Too many sign-in attempts" }, { status: 429, headers: CORS_HEADERS });
           }
 
           try {
             const flow = await providerAuthRelay.startLoginFlow(repo, body.provider as AgentProvider, session.sub);
             return Response.json({ flow }, { headers: CORS_HEADERS });
           } catch (err) {
-            return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500, headers: CORS_HEADERS });
+            console.error("[auth] Could not start provider login", err);
+            return Response.json({ error: "Could not start provider login" }, { status: 500, headers: CORS_HEADERS });
           }
         }
 
@@ -959,6 +855,9 @@ export function createServer(options: ServerOptions) {
 
         // GitHub webhook receiver
         if ((path === "/api/webhooks/github" || path === "/api/github/webhooks") && method === "POST") {
+          if (!process.env.GITHUB_WEBHOOK_SECRET) {
+            return Response.json({ error: "Webhook is disabled" }, { status: 503, headers: CORS_HEADERS });
+          }
           const rawBody = await req.text();
           const event = req.headers.get("x-github-event") || "unknown";
           const signature = req.headers.get("x-hub-signature-256") || undefined;
@@ -1043,47 +942,14 @@ export function createServer(options: ServerOptions) {
 
         // GitHub App setup redirect endpoint
         if (path === "/api/github/setup" && method === "GET") {
+          if (!session) return unauthorized(CORS_HEADERS);
           const installationId = url.searchParams.get("installation_id");
           const setupAction = url.searchParams.get("setup_action");
           if (installationId) {
             const parsedId = parseInt(installationId, 10);
             if (!isNaN(parsedId)) {
-              // An installation may be linked to the session user only when it
-              // belongs to their own GitHub account. The installation_id comes
-              // from the query string, so without this check any authenticated
-              // user could attach another account's installation (and clone its
-              // private repositories) by guessing the sequential id.
-              let verifiedAccountLogin: string | null = null;
-              if (tokenManager && tokenManager.isConfigured()) {
-                try {
-                  const octokit = tokenManager.getAppOctokit();
-                  const { data: inst } = await octokit.rest.apps.getInstallation({ installation_id: parsedId });
-                  const accountInfo = extractAccountInfo(inst.account);
-                  await repo.saveInstallation({
-                    id: inst.id,
-                    accountLogin: accountInfo.login,
-                    accountType: accountInfo.type,
-                    repositorySelection: (inst.repository_selection as "all" | "selected") || "all",
-                    appSlug: process.env.GITHUB_APP_SLUG || "cloud-worker-app",
-                    createdAt: inst.created_at,
-                    updatedAt: inst.updated_at,
-                  });
-                  verifiedAccountLogin = accountInfo.login;
-                } catch (err) {
-                  console.warn(`[server] Failed to fetch installation ${parsedId} during setup redirect:`, err);
-                }
-              }
-
-              const ownerMatch =
-                session &&
-                verifiedAccountLogin &&
-                verifiedAccountLogin.toLowerCase() === session.username.toLowerCase();
-              if (session && verifiedAccountLogin && !ownerMatch) {
-                console.warn(
-                  `[server] Refused linking installation ${parsedId} (${verifiedAccountLogin}) to user ${session.username}`,
-                );
-              }
-              if (ownerMatch) {
+              const owned = await ownedInstallations(session);
+              if (owned.some(inst => inst.id === parsedId)) {
                 await repo.linkUserInstallation(session.sub, parsedId);
               }
             }
@@ -1117,30 +983,10 @@ export function createServer(options: ServerOptions) {
           if (!tokenManager || !tokenManager.isConfigured()) {
             return Response.json({ error: "GitHub App is not configured" }, { status: 503, headers: CORS_HEADERS });
           }
-          try {
-            const octokit = tokenManager.getAppOctokit();
-            const { data: inst } = await octokit.rest.apps.getInstallation({ installation_id: body.installationId });
-            const accountInfo = extractAccountInfo(inst.account);
-            if (accountInfo.login.toLowerCase() !== session.username.toLowerCase()) {
-              return Response.json(
-                { error: "This installation belongs to a different GitHub account" },
-                { status: 403, headers: CORS_HEADERS },
-              );
-            }
-            await repo.saveInstallation({
-              id: inst.id,
-              accountLogin: accountInfo.login,
-              accountType: accountInfo.type,
-              repositorySelection: (inst.repository_selection as "all" | "selected") || "all",
-              appSlug: process.env.GITHUB_APP_SLUG || "cloud-worker-app",
-              createdAt: inst.created_at,
-              updatedAt: inst.updated_at,
-            });
-          } catch (err) {
-            console.warn(`[server] Failed to fetch installation ${body.installationId} during link:`, err);
-            return Response.json({ error: "Installation not found" }, { status: 404, headers: CORS_HEADERS });
+          const owned = await ownedInstallations(session);
+          if (!owned.some(inst => inst.id === body.installationId)) {
+            return Response.json({ error: "Installation does not belong to your account" }, { status: 403, headers: CORS_HEADERS });
           }
-
           await repo.linkUserInstallation(session.sub, body.installationId);
           return Response.json({ ok: true }, { headers: CORS_HEADERS });
         }
@@ -1148,11 +994,7 @@ export function createServer(options: ServerOptions) {
         // List GitHub App installations (session user's linked installations only)
         if (path === "/api/github/installations" && method === "GET") {
           if (!session) return unauthorized(CORS_HEADERS);
-          let userInstalls = await repo.listUserInstallations(session.sub);
-          if (userInstalls.length === 0 && tokenManager && tokenManager.isConfigured()) {
-            await syncGitHubInstallations(repo, tokenManager, session.sub);
-            userInstalls = await repo.listUserInstallations(session.sub);
-          }
+          const userInstalls = await ownedInstallations(session);
           return Response.json({ installations: userInstalls }, { headers: CORS_HEADERS });
         }
 
@@ -1161,11 +1003,7 @@ export function createServer(options: ServerOptions) {
           if (!session) return unauthorized(CORS_HEADERS);
           const requestedInstallationId = url.searchParams.get("installationId");
 
-          let targetInstallations = await repo.listUserInstallations(session.sub);
-          if (targetInstallations.length === 0 && tokenManager && tokenManager.isConfigured()) {
-            await syncGitHubInstallations(repo, tokenManager, session.sub);
-            targetInstallations = await repo.listUserInstallations(session.sub);
-          }
+          let targetInstallations = await ownedInstallations(session);
 
           if (requestedInstallationId) {
             targetInstallations = targetInstallations.filter(
@@ -1229,7 +1067,7 @@ export function createServer(options: ServerOptions) {
 
           let installationId = requestedInstallationId ? parseInt(requestedInstallationId, 10) : undefined;
 
-          const userInstalls = await repo.listUserInstallations(session.sub);
+          const userInstalls = await ownedInstallations(session);
 
           if (installationId) {
             // A client-supplied installation id must be one of the user's own;

@@ -97,19 +97,9 @@ describe("User Authentication & Onboarding Controls", () => {
     const baseUrl = `http://localhost:${server.port}`;
 
     try {
-      // 1. Dev login
-      const loginRes = await fetch(`${baseUrl}/api/auth/dev-login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "testuser", email: "test@example.com" }),
-      });
-      expect(loginRes.status).toBe(200);
-      const loginData = (await loginRes.json()) as { ok: boolean; token: string; user: { id: string; onboardingCompleted: boolean } };
-      expect(loginData.ok).toBe(true);
-      expect(loginData.user.onboardingCompleted).toBe(false);
-
+      const identity = { sub: "usr_123", githubId: 123, username: "testuser", email: "test@example.com", avatarUrl: "https://example.com/avatar" };
       const authHeaders = {
-        Authorization: `Bearer ${loginData.token}`,
+        Authorization: `Bearer ${createSessionToken(identity)}`,
         "Content-Type": "application/json",
       };
 
@@ -130,6 +120,20 @@ describe("User Authentication & Onboarding Controls", () => {
         }),
       });
       expect(credRes.status).toBe(200);
+
+      const otherIdentity = { ...identity, sub: "usr_456", githubId: 456, username: "second-user" };
+      const otherHeaders = { ...authHeaders, Authorization: `Bearer ${createSessionToken(otherIdentity)}` };
+      const otherStatus = await fetch(`${baseUrl}/api/auth/session/codex`, { headers: otherHeaders });
+      expect(await otherStatus.json()).toMatchObject({ configured: false });
+      const otherWrite = await fetch(`${baseUrl}/api/auth/session`, {
+        method: "POST", headers: otherHeaders,
+        body: JSON.stringify({ provider: "codex", userId: identity.sub, authJson: "second-user-credential" }),
+      });
+      expect(otherWrite.status).toBe(200);
+      expect(await repo.getAuthSession("codex", identity.sub)).toContain("mock_access_token");
+      expect(await repo.getAuthSession("codex", otherIdentity.sub)).toBe("second-user-credential");
+      const ownStatus = await fetch(`${baseUrl}/api/auth/session/codex`, { headers: authHeaders });
+      expect(await ownStatus.json()).toEqual({ provider: "codex", configured: true, authMode: "subscription" });
 
       // 4. Update onboarding progress
       const onboardingRes = await fetch(`${baseUrl}/api/user/onboarding`, {
@@ -207,7 +211,7 @@ describe("User Authentication & Onboarding Controls", () => {
     }
   });
 
-  it("disables dev login in production deployments", async () => {
+  it("removes dev login in development deployments", async () => {
     const repo = new MemoryTaskRepository();
     const eventBus = new MemoryEventBus();
     const worker = new TaskWorker(repo, eventBus);
@@ -222,7 +226,7 @@ describe("User Authentication & Onboarding Controls", () => {
 
     const baseUrl = `http://localhost:${server.port}`;
     const previousNodeEnv = process.env.NODE_ENV;
-    process.env.NODE_ENV = "production";
+    process.env.NODE_ENV = "development";
 
     try {
       const res = await fetch(`${baseUrl}/api/auth/dev-login`, {
@@ -232,16 +236,13 @@ describe("User Authentication & Onboarding Controls", () => {
       });
       expect(res.status).toBe(404);
 
-      const data = (await res.json()) as { error?: string; token?: string };
-      expect(data.error).toBe("Not Found");
-      expect(data.token).toBeUndefined();
     } finally {
       process.env.NODE_ENV = previousNodeEnv;
       server.stop();
     }
   });
 
-  it("gates host credential detection and import behind development", async () => {
+  it("removes host credential detection and import in development", async () => {
     const repo = new MemoryTaskRepository();
     const eventBus = new MemoryEventBus();
     const worker = new TaskWorker(repo, eventBus);
@@ -256,7 +257,7 @@ describe("User Authentication & Onboarding Controls", () => {
 
     const baseUrl = `http://localhost:${server.port}`;
     const previousNodeEnv = process.env.NODE_ENV;
-    process.env.NODE_ENV = "production";
+    process.env.NODE_ENV = "development";
 
     try {
       // Host credential state and host credential import must not exist in
@@ -290,7 +291,7 @@ describe("User Authentication & Onboarding Controls", () => {
     process.env.GITHUB_CLIENT_SECRET = "test-client-secret";
 
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (urlStr.includes("github.com/login/oauth/access_token")) {
         return new Response(JSON.stringify({ access_token: "gho_mock_token_123" }), {
@@ -329,7 +330,7 @@ describe("User Authentication & Onboarding Controls", () => {
       );
 
       expect(callbackRes.status).toBe(302);
-      expect(callbackRes.headers.get("location")).toBe(`${baseUrl}/`);
+      expect(callbackRes.headers.get("location")).toBe(`${(process.env.APP_URL || "http://localhost:3000").replace(/\/+$/, "")}/`);
 
       const setCookies = callbackRes.headers.getSetCookie?.() ?? [];
       expect(setCookies.length).toBe(2);

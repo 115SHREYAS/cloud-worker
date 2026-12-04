@@ -205,20 +205,6 @@ export async function getCurrentUser(): Promise<UserPublicProfile | null> {
   return data.user;
 }
 
-export async function devLogin(username?: string, email?: string): Promise<UserPublicProfile> {
-  const res = await fetch(`${API_BASE}/api/auth/dev-login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, email }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Failed to log in: ${res.statusText}`);
-  }
-  const data = (await res.json()) as { user: UserPublicProfile };
-  return data.user;
-}
-
 export async function logout(): Promise<void> {
   const res = await fetch(`${API_BASE}/api/auth/logout`, {
     method: "POST",
@@ -263,15 +249,6 @@ export async function updateOnboarding(input: UpdateOnboardingInput): Promise<Us
   return data.user;
 }
 
-export interface DetectedProviderAuth {
-  provider: "codex" | "claude";
-  available: boolean;
-  source: string;
-  planName?: string;
-  hasToken: boolean;
-  email?: string;
-}
-
 export interface ProviderAuthFlow {
   id: string;
   provider: "codex" | "claude";
@@ -283,30 +260,6 @@ export interface ProviderAuthFlow {
   error?: string;
   createdAt: number;
   expiresAt: number;
-}
-
-export async function detectLocalProviderCredentials(): Promise<DetectedProviderAuth[]> {
-  try {
-    const res = await fetch(`${API_BASE}/api/auth/provider/detect`);
-    if (!res.ok) return [];
-    const data = (await res.json()) as { detected?: DetectedProviderAuth[] };
-    return data.detected || [];
-  } catch {
-    return [];
-  }
-}
-
-export async function importLocalProviderCredentials(provider: "codex" | "claude"): Promise<{ ok: boolean; provider: string }> {
-  const res = await fetch(`${API_BASE}/api/auth/provider/import-local`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ provider }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || "Failed to import local credentials");
-  }
-  return res.json();
 }
 
 export async function startProviderLoginFlow(provider: "codex" | "claude"): Promise<{ flow: ProviderAuthFlow }> {

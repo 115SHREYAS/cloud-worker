@@ -1,3 +1,4 @@
+import { canWriteRepository } from "../github/token-manager.ts";
 import type { TaskRepository, TaskRecord } from "../db/repository.ts";
 import type { EventBus } from "../events/event-bus.ts";
 import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName } from "@cloud-worker/shared";
@@ -604,7 +605,6 @@ export class TaskWorker {
           authJson,
           apiKey,
           anthropicBaseUrl: process.env.ANTHROPIC_BASE_URL,
-          anthropicAuthToken: process.env.ANTHROPIC_AUTH_TOKEN,
           workingBranch: task.workingBranch,
           baseBranch: task.repo.branch,
           signal: controller.signal,
@@ -736,27 +736,13 @@ export class TaskWorker {
           }
 
           // Push working branch and open/update pull request if authenticated
-          const hasAuth = Boolean(
-            task.repo.installationId ||
-              (process.env.NODE_ENV !== "production" && process.env.GITHUB_TOKEN),
-          );
           const hasDiff = Boolean((finalDiff && finalDiff.trim().length > 0) || newCommitsCount > 0);
 
-          if (hasAuth && hasDiff) {
+          if (task.repo.installationId && this.tokenManager?.isConfigured() && hasDiff) {
             try {
-              let pushToken = process.env.NODE_ENV === "production" ? undefined : process.env.GITHUB_TOKEN;
-              if (task.repo.installationId && this.tokenManager && this.tokenManager.isConfigured()) {
-                try {
-                  pushToken = await this.tokenManager.getInstallationToken(task.repo.installationId);
-                } catch (tokenErr) {
-                  console.warn(`[task-worker] Failed to refresh installation token for push:`, tokenErr);
-                }
-              }
-
-              if (pushToken) {
-                const freshPushUrl = `https://x-access-token:${pushToken}@github.com/${task.repo.owner}/${task.repo.repo}.git`;
-                await sandbox.exec(`git remote set-url origin "${freshPushUrl}"`, { cwd: "/workspace" });
-              }
+              const pushToken = await this.repositoryToken(task, task.repo.installationId);
+              const freshPushUrl = `https://x-access-token:${pushToken}@github.com/${task.repo.owner}/${task.repo.repo}.git`;
+              await sandbox.exec(`git remote set-url origin "${freshPushUrl}"`, { cwd: "/workspace" });
 
               await this.emitAndLog({
                 type: "status",
@@ -1083,19 +1069,23 @@ export class TaskWorker {
     return { authJson: userRecord.authJson };
   }
 
+  private async repositoryToken(task: TaskRecord, installationId: number): Promise<string> {
+    const user = task.userId ? await this.repo.getUser(task.userId) : null;
+    if (!user || !this.tokenManager?.isConfigured()) throw new Error("GitHub authorization required");
+    const { owner, repo } = task.repo;
+    const { data } = await this.tokenManager.getAppOctokit().rest.apps.getRepoInstallation({ owner, repo });
+    if (data.id !== installationId) throw new Error("Repository installation changed");
+    const client = await this.tokenManager.getInstallationOctokit(installationId);
+    if (!await canWriteRepository(client, owner, repo, user)) throw new Error("Repository write access required");
+    return this.tokenManager.getInstallationToken(installationId, repo);
+  }
+
   private async setupRepository(sandbox: SandboxManager, task: TaskRecord): Promise<void> {
     const { owner, repo, branch, baseCommit, installationId } = task.repo;
 
-    // The operator's personal PAT is a local development convenience only; in
-    // production a task must use the installation token linked to its repository
-    let githubToken = process.env.NODE_ENV === "production" ? undefined : process.env.GITHUB_TOKEN;
-    if (installationId && this.tokenManager && this.tokenManager.isConfigured()) {
-      try {
-        githubToken = await this.tokenManager.getInstallationToken(installationId);
-      } catch (tokenErr) {
-        console.warn(`[task-worker] Failed to get installation token for ${installationId}:`, tokenErr);
-      }
-    }
+    const githubToken = installationId
+      ? await this.repositoryToken(task, installationId)
+      : undefined;
 
     const cloneUrl = githubToken
       ? `https://x-access-token:${githubToken}@github.com/${owner}/${repo}.git`

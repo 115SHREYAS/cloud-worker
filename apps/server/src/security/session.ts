@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 
 export interface SessionPayload {
   sub: string;
@@ -10,23 +10,11 @@ export interface SessionPayload {
   exp: number;
 }
 
-const DEFAULT_SECRET = "cloud-worker-session-secret-change-in-prod";
-const DEFAULT_MAX_AGE_SEC = 7 * 24 * 60 * 60; // 7 days
-
-let warnedDevSessionSecret = false;
+const ephemeralSecret = randomBytes(32).toString("hex");
+const DEFAULT_MAX_AGE_SEC = 7 * 24 * 60 * 60;
 
 function resolveSessionSecret(): string {
-  const secret = process.env.SESSION_SECRET;
-  if (secret) return secret;
-
-  if (process.env.NODE_ENV !== "test" && !warnedDevSessionSecret) {
-    warnedDevSessionSecret = true;
-    console.warn(
-      "[session] SESSION_SECRET is not set — using the built-in development secret. " +
-        "Acceptable for local development only; production refuses to boot without SESSION_SECRET.",
-    );
-  }
-  return DEFAULT_SECRET;
+  return process.env.SESSION_SECRET || ephemeralSecret;
 }
 
 function base64UrlEncode(str: string): string {
@@ -51,8 +39,9 @@ export function createSessionToken(
   maxAgeSec = DEFAULT_MAX_AGE_SEC,
 ): string {
   const now = Math.floor(Date.now() / 1000);
-  const fullPayload: SessionPayload = {
+  const fullPayload = {
     ...payload,
+    version: 2,
     iat: now,
     exp: now + maxAgeSec,
   };
@@ -63,7 +52,7 @@ export function createSessionToken(
   const dataToSign = `${encodedHeader}.${encodedPayload}`;
 
   const signature = createHmac("sha256", secret).update(dataToSign).digest();
-  const encodedSignature = base64UrlEncode(signature.toString("binary"));
+  const encodedSignature = signature.toString("base64url");
 
   return `${dataToSign}.${encodedSignature}`;
 }
@@ -80,7 +69,7 @@ export function verifySessionToken(
 
   const dataToSign = `${encodedHeader}.${encodedPayload}`;
   const expectedSig = createHmac("sha256", secret).update(dataToSign).digest();
-  const expectedSigEncoded = base64UrlEncode(expectedSig.toString("binary"));
+  const expectedSigEncoded = expectedSig.toString("base64url");
 
   const sigBuf = Buffer.from(encodedSignature);
   const expBuf = Buffer.from(expectedSigEncoded);
@@ -90,9 +79,9 @@ export function verifySessionToken(
   }
 
   try {
-    const payload = JSON.parse(base64UrlDecode(encodedPayload)) as SessionPayload;
+    const payload = JSON.parse(base64UrlDecode(encodedPayload)) as SessionPayload & { version?: number };
     const now = Math.floor(Date.now() / 1000);
-    if (payload.exp && payload.exp < now) {
+    if (payload.version !== 2 || !payload.sub || !Number.isFinite(payload.exp) || payload.exp <= now) {
       return null;
     }
     return payload;
