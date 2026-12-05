@@ -6,3 +6,4 @@ export * from "./github";
 export * from "./user";
 export * from "./codex-sdk";
 export * from "./claude-sdk";
+export * from "./antigravity";

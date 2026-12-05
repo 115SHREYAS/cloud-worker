@@ -3,6 +3,7 @@ import { z } from "zod";
 export const TaskStatusSchema = z.enum([
   "pending",
   "provisioning",
+  "awaiting_auth",
   "cloning",
   "running",
   "waiting_input",
@@ -30,6 +31,16 @@ export type RepoRef = z.infer<typeof RepoRefSchema>;
 
 export const ReasoningEffortSchema = z.enum(["none", "low", "medium", "high"]);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
+
+export const HarnessSchema = z.enum(["codex", "claude", "antigravity"]);
+export type Harness = z.infer<typeof HarnessSchema>;
+
+export const ANTIGRAVITY_SAMPLE_REPO = { owner: "cloud-worker", repo: "sample", branch: "main" } satisfies RepoRef;
+
+export function isAntigravitySampleRepo(repo: RepoRef): boolean {
+  return repo.owner === ANTIGRAVITY_SAMPLE_REPO.owner && repo.repo === ANTIGRAVITY_SAMPLE_REPO.repo &&
+    repo.branch === ANTIGRAVITY_SAMPLE_REPO.branch && !repo.installationId && !repo.baseCommit;
+}
 
 export interface ModelOption {
   id: string;
@@ -214,6 +225,7 @@ export const CreateTaskInputSchema = z.object({
   repo: RepoRefSchema,
   prompt: z.string().min(5, "Prompt must be at least 5 characters long"),
   model: z.string().default("codex"),
+  harness: HarnessSchema.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
 });
 
@@ -234,6 +246,7 @@ export const TaskSchema = z.object({
   repo: RepoRefSchema,
   prompt: z.string(),
   model: z.string(),
+  harness: HarnessSchema.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
   workingBranch: z.string(),
   sandboxId: z.string().optional(),

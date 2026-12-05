@@ -75,6 +75,8 @@ function OnboardingWizard() {
   const [currentUser, setCurrentUser] = useState<UserPublicProfile | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
   const [currentStep, setCurrentStep] = useState<Step>(1);
+  const [launchingSample, setLaunchingSample] = useState(false);
+  const [sampleError, setSampleError] = useState(false);
 
   // Step 2 state: GitHub
   const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
@@ -121,6 +123,18 @@ function OnboardingWizard() {
     }
     router.push("/");
   }, [selectedProvider, authMode, router]);
+
+  async function launchAntigravitySample() {
+    setLaunchingSample(true);
+    setSampleError(false);
+    try {
+      await updateOnboarding({ onboardingCompleted: true });
+      router.push("/?sample=antigravity");
+    } catch {
+      setSampleError(true);
+      setLaunchingSample(false);
+    }
+  }
 
   // Step navigator with URL and localStorage sync
   const goToStep = useCallback((step: Step) => {
@@ -460,7 +474,7 @@ function OnboardingWizard() {
                     CLI agent harnesses
                   </h2>
                   <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                    Runs OpenAI Codex or Claude Agent inside the VM with the credentials you connect.
+                    Runs Codex, Claude Agent, or Google Antigravity inside the VM using the provider credentials you connect.
                   </p>
                 </div>
               </div>
@@ -480,7 +494,17 @@ function OnboardingWizard() {
               </div>
             </div>
 
-            <div className="flex justify-end pt-4 border-t border-zinc-900">
+            {sampleError && <p role="alert" className="text-xs text-rose-300">Could not open the sample. Try again.</p>}
+            <div className="flex flex-wrap justify-end gap-3 pt-4 border-t border-zinc-900">
+              <button
+                type="button"
+                onClick={launchAntigravitySample}
+                disabled={launchingSample}
+                className="flex items-center gap-2 rounded-lg border border-zinc-700 px-4 py-2.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-blue-400" />
+                {launchingSample ? "Opening sample…" : "Try Google Antigravity on a sample repo"}
+              </button>
               <button
                 type="button"
                 onClick={() => goToStep(2)}

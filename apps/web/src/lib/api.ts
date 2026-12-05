@@ -9,6 +9,7 @@ import type {
   UpdateOnboardingInput,
   UserSettings,
   ModelOption,
+  AntigravityAuthChallenge,
 } from "@cloud-worker/shared";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
@@ -45,6 +46,25 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
 
   const data = (await res.json()) as { task: Task };
   return data.task;
+}
+
+export async function fetchAntigravityChallenge(taskId: string, signal: AbortSignal): Promise<AntigravityAuthChallenge | null> {
+  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-auth`, { signal, cache: "no-store" });
+  if (!res.ok) throw new Error("Could not check Google sign-in status.");
+  const data: { challenge: AntigravityAuthChallenge | null } = await res.json();
+  return data.challenge;
+}
+
+export async function submitAntigravityCode(taskId: string, code: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-auth`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || "Could not submit the Google sign-in code.");
+  }
 }
 
 export async function cancelTask(id: string): Promise<void> {

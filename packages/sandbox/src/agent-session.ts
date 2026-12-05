@@ -20,7 +20,9 @@ import {
   parseClaudeRunnerLine,
   mapClaudeSdkEvent,
   summarizeClaudeResultUsage,
+  StreamEventSchema,
 } from "@cloud-worker/shared";
+import { AGY_DIR, AGY_RUNNER } from "./antigravity";
 import {
   ensureCodexSdkRunner,
   CODEX_RUNNER_SCRIPT,
@@ -59,11 +61,13 @@ export class AgentSession {
    * back to raw CLI execution when the SDK cannot be installed in the microVM.
    */
   public async run(prompt: string, runOptions?: AgentRunOptions): Promise<AgentSessionResult> {
-    const provider: AgentProvider = this.config.provider ?? "codex";
+    const provider = this.config.provider ?? "codex";
     const cwd = this.config.cwd ?? "/workspace";
     const timeoutMs = this.config.timeoutMs ?? 600_000; // 10 minutes default
     const startTime = Date.now();
     const isContinue = runOptions?.isContinue ?? this.config.isContinue ?? false;
+
+    if (provider === "antigravity") return this.runAntigravity(prompt, { isContinue });
 
     // 1. Inject subscription authentication or API key
     await this.injectAuth(provider);
@@ -267,6 +271,58 @@ export class AgentSession {
       sdkUsage,
       finalMessage,
     };
+  }
+
+  private async runAntigravity(prompt: string, { isContinue = false }: AgentRunOptions = {}): Promise<AgentSessionResult> {
+    const cwd = this.config.cwd ?? "/workspace";
+    const startCommit = await this.getCurrentCommit(cwd);
+    const promptPath = `${AGY_DIR}/prompt.txt`;
+    let output = "";
+    let finalMessage: string | undefined;
+    let sdkUsage: AgentSdkUsageSummary | undefined;
+    const taskId = this.config.taskId;
+    const emitLine = async (line: string) => {
+      if (!taskId || !line) return;
+      let entry: unknown;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (typeof entry !== "object" || entry === null) return;
+      const event = StreamEventSchema.safeParse({ ...entry, taskId, timestamp: Date.now() });
+      if (!event.success) return;
+      if (event.data.type === "agent_message") finalMessage = event.data.message;
+      if (event.data.type === "usage") {
+        const { inputTokens, cachedInputTokens, outputTokens, totalTokens } = event.data;
+        sdkUsage = { inputTokens, cachedInputTokens, outputTokens, totalTokens };
+      }
+      await this.config.onEvent?.([event.data]);
+    };
+
+    await this.sandbox.writeFile(promptPath, `${prompt.trim()}\n\nUse node --test for the sample repository. Leave commits to Cloud Worker.`);
+    try {
+      const result = await this.sandbox.exec(`node '${AGY_RUNNER}' run '${promptPath}' ${isContinue}`, {
+        cwd,
+        timeoutMs: this.config.timeoutMs ?? 600_000,
+        onStdout: async (chunk) => {
+          const lines = (output + chunk).split("\n");
+          output = lines.pop() ?? "";
+          for (const line of lines) await emitLine(line);
+        },
+      });
+      await emitLine(output);
+      return {
+        ...result,
+        stdout: finalMessage ?? "",
+        stderr: result.exitCode === null ? "The Antigravity turn was interrupted or timed out." : result.stderr,
+        diff: result.exitCode === 0 && !this.config.signal?.aborted ? await this.captureFullDiff(cwd, startCommit) : "",
+        finalMessage,
+        sdkUsage,
+      };
+    } finally {
+      await this.sandbox.sandbox.files.remove(promptPath).catch(() => {});
+    }
   }
 
   private async ensureCodexSdk(): Promise<boolean> {

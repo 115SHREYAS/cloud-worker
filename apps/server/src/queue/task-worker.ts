@@ -2,9 +2,10 @@ import { canWriteRepository } from "../github/token-manager.ts";
 import type { TaskRepository, TaskRecord } from "../db/repository.ts";
 import type { EventBus } from "../events/event-bus.ts";
 import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName } from "@cloud-worker/shared";
-import { ClaudeApiKeySchema, resolveClaudeModel } from "@cloud-worker/shared";
-import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, type AgentAuthentication, type AgentProvider } from "@cloud-worker/sandbox";
+import { ClaudeApiKeySchema, isAntigravitySampleRepo, resolveClaudeModel } from "@cloud-worker/shared";
+import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, prepareAntigravity, signInToAntigravity, type AgentAuthentication, type AgentProvider } from "@cloud-worker/sandbox";
 import type { ClaudeInferenceProxy } from "../auth/claude-inference-proxy.ts";
+import { initializeAntigravitySample } from "./antigravity-sample.ts";
 import {
   createPullRequest,
   formatPullRequestBody,
@@ -333,6 +334,10 @@ export class TaskWorker {
     this.e2bApiKey = e2bApiKey;
   }
 
+  public getActiveSandbox(taskId: string): SandboxManager | undefined {
+    return this.activeSandboxes.get(taskId);
+  }
+
   public queueFollowUp(taskId: string, prompt: string): { queued: boolean; message: string } {
     const trimmed = prompt.trim();
     if (!trimmed) {
@@ -481,8 +486,12 @@ export class TaskWorker {
       await this.updateStatus(taskId, "provisioning", "Allocating Firecracker microVM");
 
       // 2. Determine agent provider and credentials
-      const provider = this.resolveProvider(task.model);
-      const credentials = await this.resolveCredentials(provider, task.userId);
+      const provider = task.harness ?? this.resolveProvider(task.model);
+      if (provider === "antigravity" && !isAntigravitySampleRepo(task.repo)) {
+        throw new Error("Antigravity is available on the Cloud Worker sample repository.");
+      }
+      const credentials: TaskCredentials | { provider: "antigravity" } | null =
+        provider === "antigravity" ? { provider } : await this.resolveCredentials(provider, task.userId);
       if (!credentials) {
         const errorMsg = provider === "claude"
           ? "Claude requires a Claude Console API key. Add it in Settings."
@@ -511,7 +520,7 @@ export class TaskWorker {
         apiKey: e2bApiKey,
         template: provider === "claude" ? CLAUDE_SANDBOX_TEMPLATE : undefined,
         allowPublicTraffic: provider === "claude" ? false : undefined,
-        timeoutMs: this.maxTaskDurationMs,
+        timeoutMs: provider === "antigravity" ? this.maxSessionDurationMs : this.maxTaskDurationMs,
       });
       sandbox = taskSandbox;
 
@@ -540,8 +549,18 @@ export class TaskWorker {
         console.warn(`[task-worker] Warning: Egress firewall could not be applied in sandbox for task ${taskId}`);
       }
 
-      // Clone target repository or initialize clean git workspace
-      await this.setupRepository(sandbox, task);
+      if (provider === "antigravity") {
+        await prepareAntigravity(sandbox);
+        controller.signal.throwIfAborted();
+        await this.updateStatus(taskId, "awaiting_auth", "Sign in to Google to start this Antigravity task.");
+        await signInToAntigravity(sandbox);
+        controller.signal.throwIfAborted();
+        if ((await this.repo.getTask(taskId))?.status === "cancelled") return;
+        await this.updateStatus(taskId, "cloning", "Preparing the sample repository");
+        await initializeAntigravitySample(sandbox);
+      } else {
+        await this.setupRepository(sandbox, task);
+      }
 
       // 5. Switch to working branch
       await sandbox.exec(`git checkout -B "${task.workingBranch}"`, { cwd: "/workspace" });
@@ -659,7 +678,7 @@ export class TaskWorker {
         // can only come from the owner's own record, so attribution is always safe.
         if (result.refreshedAuthJson && task.userId && credentials.provider === "codex") {
           await this.repo.saveAuthSession(
-            provider,
+            credentials.provider,
             result.refreshedAuthJson,
             task.userId,
             "subscription",
@@ -688,6 +707,8 @@ export class TaskWorker {
           }
           return;
         }
+
+        if (provider === "antigravity" && (await this.repo.getTask(taskId))?.status === "cancelled") return;
 
         if (result.exitCode === 0) {
           const baseBranch = task.repo.branch || "main";
@@ -950,6 +971,7 @@ export class TaskWorker {
         });
       }
     } catch (err) {
+      if (task.harness === "antigravity" && (await this.repo.getTask(taskId))?.status === "cancelled") return;
       if (controller.signal.aborted) {
         if (isTimedOut) {
           const timeoutMsg = `Task timed out after ${Math.round(this.maxTaskDurationMs / 1000)}s`;

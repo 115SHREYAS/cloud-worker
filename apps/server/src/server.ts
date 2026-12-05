@@ -5,10 +5,12 @@ import {
   SaveCredentialsInputSchema,
   UpdateOnboardingInputSchema,
   AVAILABLE_MODELS,
+  AntigravityCodeSchema,
+  isAntigravitySampleRepo,
   type StreamEvent,
   type GitHubInstallation,
 } from "@cloud-worker/shared";
-import type { AgentProvider } from "@cloud-worker/sandbox";
+import { SandboxManager, readAntigravityChallenge, submitAntigravityCode, type AgentProvider } from "@cloud-worker/sandbox";
 import type { TaskRepository } from "./db/repository.ts";
 import type { EventBus } from "./events/event-bus.ts";
 import { dedupeReplayOverlap } from "./events/replay.ts";
@@ -129,6 +131,7 @@ export function createServer(options: ServerOptions) {
   }
 
   const loginLimiter = new RateLimiter({ windowMs: 15 * 60_000, maxRequests: 5 });
+  const antigravityCodeLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 6 });
   const server = Bun.serve({
     port,
     async fetch(req: Request, server): Promise<Response> {
@@ -211,6 +214,9 @@ export function createServer(options: ServerOptions) {
           }
 
           const input = parsed.data;
+          if (isAntigravitySampleRepo(input.repo) !== (input.harness === "antigravity")) {
+            return Response.json({ error: "Use Google Antigravity with the Cloud Worker sample repository." }, { status: 400, headers: CORS_HEADERS });
+          }
           const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           const workingBranch = `agent/patch-${taskId}`;
 
@@ -234,6 +240,36 @@ export function createServer(options: ServerOptions) {
           await queue.enqueue(taskId);
 
           return Response.json({ task }, { status: 201, headers: CORS_HEADERS });
+        }
+
+        // The short-lived Google challenge travels through the VM and this owner-only route.
+        const antigravityAuthMatch = path.match(/^\/api\/tasks\/([^/]+)\/antigravity-auth$/);
+        if (antigravityAuthMatch?.[1] && (method === "GET" || method === "POST")) {
+          if (!session) return unauthorized(CORS_HEADERS);
+          const task = await repo.getTask(antigravityAuthMatch[1]);
+          if (!task || task.userId !== session.sub || task.harness !== "antigravity") return taskNotFound(CORS_HEADERS);
+
+          if (method === "POST" && !antigravityCodeLimiter.check(session.sub).allowed) {
+            return Response.json({ error: "Too many sign-in attempts. Try again in a minute." }, { status: 429, headers: CORS_HEADERS });
+          }
+          const body = method === "POST" ? AntigravityCodeSchema.safeParse(await req.json().catch(() => null)) : undefined;
+          if (body && !body.success) {
+            return Response.json({ error: "Enter the one-time code shown by Google." }, { status: 400, headers: CORS_HEADERS });
+          }
+          if (task.status === "awaiting_auth" && task.sandboxId) {
+            try {
+              const sandbox = worker?.getActiveSandbox(task.id) ?? await SandboxManager.connect(task.sandboxId, undefined, 1000);
+              if (body?.success) {
+                if (await submitAntigravityCode(sandbox, body.data.code)) return new Response(null, { status: 204, headers: CORS_HEADERS });
+              } else {
+                return Response.json({ challenge: await readAntigravityChallenge(sandbox) }, { headers: CORS_HEADERS });
+              }
+            } catch {
+              // The VM may already have expired or been cancelled.
+            }
+          }
+          if (method === "GET") return Response.json({ challenge: null }, { headers: CORS_HEADERS });
+          return Response.json({ error: "This sign-in challenge is no longer active." }, { status: 409, headers: CORS_HEADERS });
         }
 
         // Task stream (SSE)
@@ -388,6 +424,10 @@ export function createServer(options: ServerOptions) {
             status: "cancelled",
             completedAt: new Date().toISOString(),
           });
+
+          if (!cancelled && task.harness === "antigravity" && task.sandboxId) {
+            await SandboxManager.connect(task.sandboxId, undefined, 1000).then((sandbox) => sandbox.destroy()).catch(() => {});
+          }
 
           await eventBus.publish({
             type: "status",

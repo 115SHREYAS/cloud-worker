@@ -3,8 +3,10 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import {
   AVAILABLE_MODELS,
+  ANTIGRAVITY_SAMPLE_REPO,
   DEFAULT_CLAUDE_MODEL,
   getAvailableModels,
+  isAntigravitySampleRepo,
   resolveClaudeModel,
   type CreateTaskInput,
   type ReasoningEffort,
@@ -25,6 +27,7 @@ import {
   Search,
   Loader2,
   ArrowRight,
+  Sparkles,
 } from "lucide-react";
 import { ProviderIcon } from "./ProviderIcon";
 
@@ -57,6 +60,9 @@ interface T3TaskComposerProps {
   onOpenRepositorySettings?: () => void;
 }
 
+const SAMPLE_PROMPT = "Add support for a custom greeting and cover it with a test.";
+}
+
 const reasoningOptions = [
   { value: "none", label: "None" },
   { value: "low", label: "Low" },
@@ -75,7 +81,8 @@ export function T3TaskComposer({
   defaultAuthMode = "subscription",
   onOpenRepositorySettings,
 }: T3TaskComposerProps) {
-  const [prompt, setPrompt] = useState("");
+  const isSample = !!selectedRepo && isAntigravitySampleRepo(selectedRepo);
+  const [prompt, setPrompt] = useState(() => isSample ? SAMPLE_PROMPT : "");
 
   // Harness & Model selection
   const [harness, setHarness] = useState<"codex" | "claude">(() => {
@@ -144,7 +151,7 @@ export function T3TaskComposer({
 
   // Fetch real branches from GitHub whenever selectedRepo changes
   useEffect(() => {
-    if (!selectedRepo) return;
+    if (!selectedRepo || isAntigravitySampleRepo(selectedRepo)) return;
 
     const repo = selectedRepo;
     let ignore = false;
@@ -276,18 +283,19 @@ export function T3TaskComposer({
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedRepo) return;
-    if (!prompt.trim() || isSubmitting || isFetchingBranches) return;
+    if (!prompt.trim() || isSubmitting || (!isSample && isFetchingBranches)) return;
 
     await onSubmit({
       repo: {
         owner: selectedRepo.owner,
         repo: selectedRepo.repo,
-        branch: selectedBranch || selectedRepo.branch || "main",
+        branch: isSample ? ANTIGRAVITY_SAMPLE_REPO.branch : selectedBranch || selectedRepo.branch || "main",
         installationId: selectedRepo.installationId,
       },
       prompt: prompt.trim(),
-      model: selectedModelObj.id,
-      reasoningEffort: selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
+      harness: isSample ? "antigravity" : harness,
+      model: isSample ? "antigravity" : selectedModelObj.id,
+      reasoningEffort: !isSample && selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
     });
   };
 
@@ -311,6 +319,18 @@ export function T3TaskComposer({
           <p className="mt-2 text-sm leading-relaxed text-zinc-400">
             Pick a GitHub repository to start a new thread.
           </p>
+          <button
+            type="button"
+            onClick={() => {
+              onSelectRepo(ANTIGRAVITY_SAMPLE_REPO);
+              setSelectedBranch("main");
+              setPrompt(SAMPLE_PROMPT);
+            }}
+            className="mt-5 inline-flex items-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-200 hover:bg-blue-500/20"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Try Google Antigravity on a sample repo
+          </button>
 
           {/* Repo Selection Box */}
           <div className="mt-6 w-full rounded-xl border border-line bg-panel p-2 sm:p-3">
@@ -559,6 +579,12 @@ export function T3TaskComposer({
           />
 
           <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] items-center gap-1 border-t border-line pt-2.5 sm:gap-2">
+            {isSample ? (
+              <span className="col-span-3 inline-flex items-center gap-2 text-xs text-zinc-300">
+                <Sparkles size={15} className="shrink-0 text-accent" />
+                Google Antigravity · Sign in to start this task
+              </span>
+            ) : <>
             <label className="cw-composer-trigger relative grid size-9 place-items-center" title={harness === "codex" ? "OpenAI Codex" : "Claude Agent"}>
               <ProviderIcon provider={harness} />
               <ChevronDown size={9} className="pointer-events-none absolute right-0.5 bottom-1 text-zinc-500" />
@@ -617,9 +643,10 @@ export function T3TaskComposer({
               <ChevronDown size={13} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-zinc-500" />
             </label>
 
+            </>}
             <button
               type="submit"
-              disabled={!prompt.trim() || isSubmitting || isFetchingBranches}
+              disabled={!prompt.trim() || isSubmitting || (!isSample && isFetchingBranches)}
               className="cw-button cw-button-primary ml-1 size-9 p-0"
               aria-label="Start task"
               title="Start task"
