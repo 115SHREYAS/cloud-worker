@@ -581,6 +581,11 @@ export class TaskWorker {
       }
 
       // 6. Start agent execution loop (multi-turn follow-up loop)
+      const initialHead = await sandbox.exec("git rev-parse --verify HEAD", { cwd: "/workspace" });
+      const initialCommit = initialHead.stdout.trim();
+      const recoveryBase = initialHead.exitCode === 0 && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(initialCommit)
+        ? initialCommit
+        : "HEAD";
       let turn = 1;
       let currentPrompt = task.prompt;
       let pullRequestUrl: string | undefined = task.pullRequestUrl;
@@ -735,7 +740,7 @@ export class TaskWorker {
               const safeMsg = (prMeta.title || "update from agent").replace(/["$`\\]/g, "");
               const fallbackCommit = await sandbox.exec(`git commit -m "${safeMsg}"`, { cwd: "/workspace" });
               if (fallbackCommit.exitCode !== 0) {
-                const workingDiff = await sandbox.exec(`git diff "${baseBranch}" -- || git diff HEAD --`, { cwd: "/workspace" });
+                const workingDiff = await sandbox.exec(`git diff "${baseBranch}" -- || git diff "${recoveryBase}" --`, { cwd: "/workspace" });
                 if (workingDiff.exitCode === 0) {
                   await this.repo.updateTask(taskId, { diff: workingDiff.stdout, tokenUsage: cumulativeUsage });
                   await this.emitAndLog({ type: "diff", taskId, diff: workingDiff.stdout, timestamp: Date.now() });
