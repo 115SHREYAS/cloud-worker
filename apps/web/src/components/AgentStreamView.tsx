@@ -630,7 +630,7 @@ function ActivityEntry({ item }: { item: StreamItem }) {
       break;
     case "diff_update":
       Icon = FileDiff;
-      label = "Working tree updated";
+      label = item.content?.trim() ? "Working tree updated" : "No changes against the base branch";
       break;
     default:
       label = item.title || "Task status updated";
@@ -682,7 +682,7 @@ function TaskActivity({
   onReviewChanges?: () => void;
 }) {
   const hasFailure = entries.some((item) => item.status === "failed");
-  const hasChanges = entries.some((item) => item.type === "diff_update" || item.type === "file_edit");
+  const hasChanges = entries.some((item) => (item.type === "diff_update" && item.content?.trim()) || item.type === "file_edit");
 
   return (
     <details className="cw-activity-disclosure">

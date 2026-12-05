@@ -733,7 +733,15 @@ export class TaskWorker {
             );
             if (commitResult.exitCode !== 0) {
               const safeMsg = (prMeta.title || "update from agent").replace(/["$`\\]/g, "");
-              await sandbox.exec(`git commit -m "${safeMsg}"`, { cwd: "/workspace" });
+              const fallbackCommit = await sandbox.exec(`git commit -m "${safeMsg}"`, { cwd: "/workspace" });
+              if (fallbackCommit.exitCode !== 0) {
+                const workingDiff = await sandbox.exec(`git diff "${baseBranch}"`, { cwd: "/workspace" });
+                if (workingDiff.exitCode === 0) {
+                  await this.repo.updateTask(taskId, { diff: workingDiff.stdout, tokenUsage: cumulativeUsage });
+                  await this.emitAndLog({ type: "diff", taskId, diff: workingDiff.stdout, timestamp: Date.now() });
+                }
+                throw new Error("Could not commit the agent's changes.");
+              }
             }
           }
 

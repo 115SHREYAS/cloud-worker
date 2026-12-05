@@ -382,6 +382,10 @@ describe("Phase 6 Security & Hardening Controls", () => {
       const repo = await createTaskRepository();
       expect(repo).toBeInstanceOf(MemoryTaskRepository);
       await repo.close();
+
+      const malformedUrlRepo = await createTaskRepository("postgres://[");
+      expect(malformedUrlRepo).toBeInstanceOf(MemoryTaskRepository);
+      await malformedUrlRepo.close();
     } finally {
       process.env.NODE_ENV = previousNodeEnv;
       if (previousDbUrl === undefined) delete process.env.DATABASE_URL;

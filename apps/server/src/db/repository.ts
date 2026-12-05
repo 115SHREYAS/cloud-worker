@@ -788,11 +788,12 @@ export async function createTaskRepository(connectionString?: string): Promise<T
     return new MemoryTaskRepository();
   }
 
-  const testClient = postgres(url, { max: 1, connect_timeout: 10 });
+  let testClient: postgres.Sql | undefined;
   try {
+    testClient = postgres(url, { max: 1, connect_timeout: 10 });
     await testClient`SELECT 1`;
   } catch (err) {
-    await testClient.end();
+    await testClient?.end();
     if (isProduction) {
       throw new Error(
         `[db] Cannot reach PostgreSQL in production — refusing to fall back to in-memory ` +
