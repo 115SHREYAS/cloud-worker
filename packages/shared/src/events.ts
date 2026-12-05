@@ -67,6 +67,7 @@ export const TaskStatusEventSchema = z.object({
   taskId: z.string(),
   status: TaskStatusSchema,
   message: z.string().optional(),
+  pullRequestUrl: z.string().url().optional(),
   timestamp: z.number(),
 });
 

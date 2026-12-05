@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import type { StreamEvent, TaskStatus } from "@cloud-worker/shared";
 import { StreamEventSchema } from "@cloud-worker/shared";
-import { cancelTask as apiCancelTask } from "../lib/api";
+import { cancelTask as apiCancelTask, fetchTask } from "../lib/api";
 
 export interface ToolCallItem {
   callId: string;
@@ -87,6 +87,29 @@ export function useTaskStream(
     const eventSource = new EventSource(streamUrl);
 
     let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    let hasPullRequest = false;
+    let checkingPullRequest = false;
+
+    const updatePullRequest = (url?: string) => {
+      if (!url || !active) return;
+      hasPullRequest = true;
+      setPullRequestUrl(url);
+    };
+
+    const recoverPullRequest = async () => {
+      if (hasPullRequest || checkingPullRequest) return;
+      checkingPullRequest = true;
+      try {
+        const task = await fetchTask(taskId);
+        if (!hasPullRequest) updatePullRequest(task.pullRequestUrl);
+      } catch {
+        // The live stream can still deliver the link at session completion.
+      } finally {
+        checkingPullRequest = false;
+      }
+    };
+
     const closeStream = () => {
       clearTimeout(closeTimer);
       eventSource.close();
@@ -168,6 +191,11 @@ export function useTaskStream(
           }
           case "status": {
             setStatus(event.status);
+            updatePullRequest(event.pullRequestUrl);
+            if (event.status === "waiting_input" || event.status === "completed") {
+              // Older workers saved the URL without including it in status events.
+              void recoverPullRequest();
+            }
             if (
               event.status === "completed" ||
               event.status === "failed" ||
@@ -191,9 +219,8 @@ export function useTaskStream(
           }
           case "done": {
             setStatus("completed");
-            if (event.pullRequestUrl) {
-              setPullRequestUrl(event.pullRequestUrl);
-            }
+            updatePullRequest(event.pullRequestUrl);
+            void recoverPullRequest();
             closeStream();
             break;
           }
@@ -215,6 +242,7 @@ export function useTaskStream(
     };
 
     return () => {
+      active = false;
       clearTimeout(closeTimer);
       eventSource.close();
     };

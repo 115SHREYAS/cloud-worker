@@ -171,6 +171,12 @@ export default function DashboardPage() {
     setMobileHistoryOpen(false);
   };
 
+  const handlePullRequestAvailable = useCallback((taskId: string, pullRequestUrl: string) => {
+    setTasks((currentTasks) => currentTasks.map((task) =>
+      task.id === taskId ? { ...task, pullRequestUrl } : task,
+    ));
+  }, []);
+
   const handleCloseSettings = useCallback(() => {
     setSettingsTab(null);
     getCurrentUser()
@@ -291,6 +297,7 @@ export default function DashboardPage() {
               key={activeTask.id}
               task={activeTask}
               onRefresh={loadTasks}
+              onPullRequestAvailable={handlePullRequestAvailable}
             />
           ) : (
             <T3TaskComposer

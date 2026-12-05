@@ -15,6 +15,7 @@ import {
 interface TaskWorkspaceProps {
   task: Task;
   onRefresh?: () => void;
+  onPullRequestAvailable?: (taskId: string, url: string) => void;
 }
 
 type TaskTab = "stream" | "terminal" | "diff";
@@ -184,7 +185,7 @@ function FollowUpComposer({
   );
 }
 
-export function TaskWorkspace({ task, onRefresh }: TaskWorkspaceProps) {
+export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<TaskTab>("stream");
   const [isStopping, setIsStopping] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -199,6 +200,12 @@ export function TaskWorkspace({ task, onRefresh }: TaskWorkspaceProps) {
   const effectivePullRequestUrl = pullRequestUrl || task.pullRequestUrl;
   const currentDiff = diff || task.diff || "";
   const taskStatus = taskStatuses[status];
+
+  useEffect(() => {
+    if (pullRequestUrl && pullRequestUrl !== task.pullRequestUrl) {
+      onPullRequestAvailable?.(task.id, pullRequestUrl);
+    }
+  }, [onPullRequestAvailable, pullRequestUrl, task.id, task.pullRequestUrl]);
 
   const stopTask = async () => {
     if (isStopping) return;
