@@ -42,6 +42,8 @@ export interface ModelOption {
   requiresApiKey?: boolean;
 }
 
+export const DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5";
+
 export const AVAILABLE_MODELS: ModelOption[] = [
   // OpenAI Codex models
   {
@@ -145,42 +147,50 @@ export const AVAILABLE_MODELS: ModelOption[] = [
     badge: "API Key",
     requiresApiKey: true,
   },
-  // Claude Code models
+  // Claude API models
   {
-    id: "claude-3-7-sonnet-20250219",
-    name: "Claude 3.7 Sonnet",
+    id: DEFAULT_CLAUDE_MODEL,
+    name: "Claude Sonnet 5.5",
     provider: "claude",
-    description: "Hybrid reasoning model with extended thinking budget (Claude Pro/Team & API)",
+    description: "General-purpose coding and reasoning",
     supportsReasoning: true,
     defaultEffort: "medium",
-    requiresApiKey: false,
+    requiresApiKey: true,
   },
   {
-    id: "claude-3-5-sonnet-20241022",
-    name: "Claude 3.5 Sonnet",
+    id: "claude-haiku-5-5",
+    name: "Claude Haiku 5.5",
     provider: "claude",
-    description: "Industry standard for full-stack codebase engineering (Claude Pro/Team & API)",
-    supportsReasoning: false,
-    requiresApiKey: false,
+    description: "Fast code iteration and concise refactors",
+    supportsReasoning: true,
+    defaultEffort: "medium",
+    requiresApiKey: true,
   },
   {
-    id: "claude-3-5-haiku-20241022",
-    name: "Claude 3.5 Haiku",
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
     provider: "claude",
-    description: "Ultra-fast code iteration and concise refactors (Claude Pro/Team & API)",
-    supportsReasoning: false,
-    requiresApiKey: false,
-  },
-  {
-    id: "claude-3-opus-20240229",
-    name: "Claude 3 Opus",
-    provider: "claude",
-    description: "Deep analytical reasoning across large workspaces (Requires Anthropic API Key)",
-    supportsReasoning: false,
-    badge: "API Key",
+    description: "Complex coding and reasoning across large workspaces",
+    supportsReasoning: true,
+    defaultEffort: "medium",
     requiresApiKey: true,
   },
 ];
+
+export function resolveClaudeModel(model: string): string {
+  switch (model.toLowerCase()) {
+    case "claude":
+    case "claude-3-7-sonnet-20250219":
+    case "claude-3-5-sonnet-20241022":
+      return DEFAULT_CLAUDE_MODEL;
+    case "claude-3-5-haiku-20241022":
+      return "claude-haiku-5-5";
+    case "claude-3-opus-20240229":
+      return "claude-opus-5-5";
+    default:
+      return model;
+  }
+}
 
 export function getSubscriptionModels(provider?: "codex" | "claude"): ModelOption[] {
   return AVAILABLE_MODELS.filter((m) => {

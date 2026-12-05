@@ -16,8 +16,8 @@ WORKDIR /app
 # bun is the server runtime (node stays for corepack/pnpm and the agent CLIs)
 RUN npm install -g bun
 
-# Agent harness CLIs: the browser/device login flows spawn these on the server
-RUN npm install -g @openai/codex @anthropic-ai/claude-code
+# The Codex device login flow spawns this on the server.
+RUN npm install -g @openai/codex
 
 COPY . .
 

@@ -5,7 +5,7 @@
  * Usage:
  *   bun scripts/mock-claude-server.ts
  *
- * Then set in your .env or environment:
+ * For a standalone Claude CLI or SDK smoke test, set these in the client environment:
  *   ANTHROPIC_BASE_URL=http://localhost:8082
  *   ANTHROPIC_AUTH_TOKEN=mock-token
  *   ANTHROPIC_API_KEY=""

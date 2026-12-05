@@ -9,7 +9,7 @@ This document defines architecture, workflows, and rules for AI coding agents op
 **Cloud Worker** is an autonomous cloud coding agent platform. It provisions isolated Firecracker microVM sandboxes (via E2B) to execute coding tasks on user repositories.
 
 ### Key Architectural Differentiators
-1. **In-VM Subscription Harness**: Instead of expensive per-token raw LLM API calls, Cloud Worker executes official CLI harnesses (`@openai/codex` and `@anthropic-ai/claude-code`) inside the microVM. It injects user subscription tokens (ChatGPT Plus/Pro/Team, Claude Pro/Team/Max) so tasks run under monthly quotas with sub-millisecond local NVMe filesystem and bash access.
+1. **In-VM Agent Harnesses**: Cloud Worker runs the official Codex and Claude Agent SDK harnesses in the microVM. Codex supports a user's ChatGPT session or OpenAI API key. For Claude tasks, the control plane injects the user's Claude Console API key into Anthropic requests through its inference proxy. The microVM receives a short-lived token for the active turn.
 2. **Multi-Turn Warm Sandboxes**: MicroVMs remain warm in memory for up to 10 minutes after a turn completes. Users can send follow-up instructions or queue prompts during active execution.
 3. **Session Continuation & Prompt Caching**: Follow-up turns resume the existing CLI session (`claude -c -p` and `codex exec resume --last`), preserving context and triggering Anthropic/OpenAI prompt prefix caching for faster responses and lower token cost.
 4. **Zero-Config Resilient Fallbacks**: Every infrastructure service falls back automatically:

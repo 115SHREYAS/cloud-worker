@@ -56,7 +56,7 @@ export function TaskCreationModal({ isOpen, onClose, onTaskCreated }: TaskCreati
 
   const selectedModelObj = AVAILABLE_MODELS.find((m) => m.id === model);
   const codexModels = AVAILABLE_MODELS.filter((m) => m.provider === "codex" && !m.requiresApiKey);
-  const claudeModels = AVAILABLE_MODELS.filter((m) => m.provider === "claude" && !m.requiresApiKey);
+  const claudeModels = AVAILABLE_MODELS.filter((m) => m.provider === "claude");
 
   useEffect(() => {
     if (!isOpen) return;
@@ -279,7 +279,7 @@ export function TaskCreationModal({ isOpen, onClose, onTaskCreated }: TaskCreati
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label="Claude Code">
+                <optgroup label="Claude Agent (API key required)">
                   {claudeModels.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name} {m.badge ? `• ${m.badge}` : ""}

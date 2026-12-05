@@ -4,6 +4,7 @@ import { createEventBus } from "./src/events/index.ts";
 import { TaskWorker, createTaskQueue, SandboxScavenger } from "./src/queue/index.ts";
 import { createServer } from "./src/server.ts";
 import { GitHubTokenManager, syncGitHubInstallations } from "./src/github/index.ts";
+import { ClaudeInferenceProxy } from "./src/auth/claude-inference-proxy.ts";
 
 async function bootstrap() {
   console.log("Starting Cloud Worker Control Plane...");
@@ -29,12 +30,16 @@ async function bootstrap() {
   }
 
   // 5. Initialize task worker with hard timeout guard and BullMQ/Direct queue
+  const proxyUrl = config.CLAUDE_PROXY_URL ?? config.APP_URL;
+  const proxyOrigin = proxyUrl ? URL.parse(proxyUrl) : null;
+  const claudeProxy = proxyOrigin?.protocol === "https:" ? new ClaudeInferenceProxy(proxyOrigin) : undefined;
   const worker = new TaskWorker(
     repo,
     eventBus,
     tokenManager,
     config.MAX_TASK_DURATION_MS,
     config.E2B_API_KEY,
+    claudeProxy,
   );
   const queue = await createTaskQueue(worker, config.REDIS_URL);
 
@@ -55,6 +60,7 @@ async function bootstrap() {
     queue,
     worker,
     tokenManager,
+    claudeProxy,
   });
 
   console.log(`Cloud Worker API listening at http://localhost:${server.port}`);

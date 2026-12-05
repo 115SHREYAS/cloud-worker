@@ -164,6 +164,57 @@ describe("User Authentication & Onboarding Controls", () => {
     }
   });
 
+  it("requires a Claude Console key for hosted Claude tasks and retires legacy login routes", async () => {
+    const repo = new MemoryTaskRepository();
+    const eventBus = new MemoryEventBus();
+    const worker = new TaskWorker(repo, eventBus);
+    const server = createServer({ port: 0, repo, eventBus, queue: new DirectTaskQueue(worker) });
+    const identity = {
+      sub: "usr_claude", githubId: 321, username: "claude-user",
+      email: "claude@example.com", avatarUrl: "https://example.com/claude",
+    };
+    const headers = {
+      Authorization: `Bearer ${createSessionToken(identity)}`,
+      "Content-Type": "application/json",
+    };
+    const baseUrl = `http://localhost:${server.port}`;
+    const post = (path: string, body: object) => fetch(`${baseUrl}${path}`, {
+      method: "POST", headers, body: JSON.stringify(body),
+    });
+    const status = async () => (await fetch(`${baseUrl}/api/auth/session/claude`, { headers })).json();
+    try {
+      await fetch(`${baseUrl}/api/auth/me`, { headers });
+      await repo.saveAuthSession("claude", "legacy-credential", identity.sub, "subscription");
+      expect(await status()).toMatchObject({ configured: false, authMode: "api_key" });
+
+      expect((await post("/api/auth/provider/start-login", { provider: "claude" })).status).toBe(400);
+      expect((await post("/api/auth/session", { provider: "claude", authJson: "legacy-credential" })).status).toBe(400);
+      for (const authMode of ["subscription", "api_key"]) {
+        expect((await post("/api/user/credentials", {
+          provider: "claude", authMode, credential: "sk-ant-oat01-example",
+        })).status).toBe(400);
+      }
+
+      const taskId = "task-legacy-claude";
+      await repo.createTask(taskId, {
+        repo: { owner: "owner", repo: "repo", branch: "main" },
+        prompt: "Test the Claude credential", model: "claude-3-7-sonnet-20250219",
+      }, "patch-claude", identity.sub);
+      await worker.processTask(taskId);
+      expect(await repo.getTask(taskId)).toMatchObject({
+        status: "failed", error: expect.stringContaining("Claude Console API key"),
+      });
+
+      expect((await post("/api/user/credentials", {
+        provider: "claude", authMode: "api_key", credential: "sk-ant-api03-test-key",
+      })).status).toBe(200);
+      expect(await status()).toMatchObject({ configured: true, authMode: "api_key" });
+      expect(await repo.getAuthSession("claude", identity.sub)).toBe("sk-ant-api03-test-key");
+    } finally {
+      server.stop();
+    }
+  });
+
   it("persists refreshed credentials under the owning user without clobbering the shared default account", async () => {
     const repo = new MemoryTaskRepository();
 
