@@ -1,3 +1,4 @@
+import { SampleHarnessSchema } from "@cloud-worker/shared";
 import type {
   CreateTaskInput,
   Task,
@@ -11,10 +12,17 @@ import type {
   ModelOption,
   AntigravityAuthChallenge,
   AntigravityVerificationChallenge,
+  SampleHarness,
 } from "@cloud-worker/shared";
 import { AntigravityVerificationChallengeSchema } from "@cloud-worker/shared";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
+
+export async function fetchSampleHarnesses(): Promise<SampleHarness[]> {
+  const res = await fetch(`${API_BASE}/api/sample-harnesses`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Could not load the available sample harnesses.");
+  return SampleHarnessSchema.array().parse(await res.json());
+}
 
 export async function fetchTasks(limit = 50): Promise<Task[]> {
   const res = await fetch(`${API_BASE}/api/tasks?limit=${limit}`);

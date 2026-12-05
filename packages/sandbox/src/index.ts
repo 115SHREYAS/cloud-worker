@@ -5,3 +5,4 @@ export * from "./agent-session";
 export * from "./codex-runner-setup";
 export * from "./claude-runner-setup";
 export * from "./antigravity";
+export * from "./opencode";

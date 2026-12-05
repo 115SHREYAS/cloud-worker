@@ -57,7 +57,7 @@ export interface ClaudeProxyConnection {
 export type AgentAuthentication =
   | { provider?: "codex"; authJson?: string; apiKey?: string }
   | { provider: "claude"; claudeProxy: ClaudeProxyConnection }
-  | { provider: "antigravity" };
+  | { provider: "antigravity" | "opencode" };
 
 export type AgentSessionConfig = AgentAuthentication & {
   model?: string;

@@ -1,11 +1,11 @@
 import { canWriteRepository } from "../github/token-manager.ts";
 import type { TaskRepository, TaskRecord } from "../db/repository.ts";
 import type { EventBus } from "../events/event-bus.ts";
-import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName } from "@cloud-worker/shared";
-import { ClaudeApiKeySchema, isAntigravitySampleRepo, resolveClaudeModel } from "@cloud-worker/shared";
-import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, prepareAntigravity, signInToAntigravity, type AgentAuthentication, type AgentProvider } from "@cloud-worker/sandbox";
+import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName, SampleHarness } from "@cloud-worker/shared";
+import { ClaudeApiKeySchema, isSampleRepo, resolveClaudeModel } from "@cloud-worker/shared";
+import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, prepareAntigravity, prepareOpenCode, signInToAntigravity, type AgentAuthentication, type AgentProvider } from "@cloud-worker/sandbox";
 import type { ClaudeInferenceProxy } from "../auth/claude-inference-proxy.ts";
-import { initializeAntigravitySample } from "./antigravity-sample.ts";
+import { initializeSampleWorkspace } from "./sample-workspace.ts";
 import {
   createPullRequest,
   formatPullRequestBody,
@@ -335,6 +335,7 @@ export class TaskWorker {
     maxTaskDurationMs = 900_000,
     e2bApiKey?: string,
     private readonly claudeProxy?: ClaudeInferenceProxy,
+    private readonly openCodeTemplate?: string,
   ) {
     this.maxTaskDurationMs = maxTaskDurationMs;
     this.e2bApiKey = e2bApiKey;
@@ -531,11 +532,12 @@ export class TaskWorker {
 
       // 2. Determine agent provider and credentials
       const provider = task.harness ?? this.resolveProvider(task.model);
-      if (provider === "antigravity" && !isAntigravitySampleRepo(task.repo)) {
-        throw new Error("Antigravity is available on the Cloud Worker sample repository.");
+      const isSampleHarness = provider === "antigravity" || provider === "opencode";
+      if (isSampleHarness !== isSampleRepo(task.repo)) {
+        throw new Error("Choose OpenCode or Google Antigravity for the Cloud Worker sample repository.");
       }
-      const credentials: TaskCredentials | { provider: "antigravity" } | null =
-        provider === "antigravity" ? { provider } : await this.resolveCredentials(provider, task.userId);
+      const credentials: TaskCredentials | { provider: SampleHarness } | null =
+        isSampleHarness ? { provider } : await this.resolveCredentials(provider, task.userId);
       if (!credentials) {
         const errorMsg = provider === "claude"
           ? "Claude requires a Claude Console API key. Add it in Settings."
@@ -562,9 +564,9 @@ export class TaskWorker {
       const e2bApiKey = this.e2bApiKey || process.env.E2B_API_KEY;
       const taskSandbox = await SandboxManager.create({
         apiKey: e2bApiKey,
-        template: provider === "claude" ? CLAUDE_SANDBOX_TEMPLATE : undefined,
+        template: provider === "claude" ? CLAUDE_SANDBOX_TEMPLATE : provider === "opencode" ? this.openCodeTemplate : undefined,
         allowPublicTraffic: provider === "claude" ? false : undefined,
-        timeoutMs: provider === "antigravity" ? this.maxSessionDurationMs : this.maxTaskDurationMs,
+        timeoutMs: isSampleHarness ? this.maxSessionDurationMs : this.maxTaskDurationMs,
       });
       sandbox = taskSandbox;
 
@@ -587,7 +589,9 @@ export class TaskWorker {
       }
 
       // 4. Initialize workspace environment inside microVM
-      await this.updateStatus(taskId, "cloning", "Preparing workspace and git environment");
+      if (provider !== "opencode") {
+        await this.updateStatus(taskId, "cloning", "Preparing workspace and git environment");
+      }
       const initResult = await initWorkspace(sandbox);
       if (!initResult.firewallConfigured) {
         console.warn(`[task-worker] Warning: Egress firewall could not be applied in sandbox for task ${taskId}`);
@@ -601,13 +605,22 @@ export class TaskWorker {
         controller.signal.throwIfAborted();
         if ((await this.repo.getTask(taskId))?.status === "cancelled") return;
         await this.updateStatus(taskId, "cloning", "Preparing the sample repository");
-        await initializeAntigravitySample(sandbox);
+      } else if (provider === "opencode") {
+        await prepareOpenCode(sandbox);
+      }
+      if (isSampleHarness) {
+        controller.signal.throwIfAborted();
+        await initializeSampleWorkspace(sandbox);
       } else {
         await this.setupRepository(sandbox, task);
       }
 
       // 5. Switch to working branch
-      await sandbox.exec(`git checkout -B "${task.workingBranch}"`, { cwd: "/workspace" });
+      const currentBranch = await sandbox.exec("git rev-parse --abbrev-ref HEAD", { cwd: "/workspace" });
+      if (currentBranch.stdout.trim() !== task.workingBranch) {
+        const checkout = await sandbox.exec(`git checkout -B "${task.workingBranch}"`, { cwd: "/workspace" });
+        if (isSampleHarness && checkout.exitCode !== 0) throw new Error("Could not create the sample working branch.");
+      }
 
       if (controller.signal.aborted) {
         if (isTimedOut) {
@@ -774,7 +787,7 @@ export class TaskWorker {
           return;
         }
 
-        if (provider === "antigravity" && (await this.repo.getTask(taskId))?.status === "cancelled") return;
+        if (isSampleHarness && (await this.repo.getTask(taskId))?.status === "cancelled") return;
 
         if (result.exitCode === 0) {
           const baseBranch = task.repo.branch || "main";
@@ -1045,7 +1058,7 @@ export class TaskWorker {
         });
       }
     } catch (err) {
-      if (task.harness === "antigravity" && (await this.repo.getTask(taskId))?.status === "cancelled") return;
+      if (isSampleRepo(task.repo) && (await this.repo.getTask(taskId))?.status === "cancelled") return;
       if (controller.signal.aborted) {
         if (isTimedOut) {
           const timeoutMsg = `Task timed out after ${Math.round(this.maxTaskDurationMs / 1000)}s`;

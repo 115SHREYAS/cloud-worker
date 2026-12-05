@@ -40,6 +40,7 @@ async function bootstrap() {
     config.MAX_TASK_DURATION_MS,
     config.E2B_API_KEY,
     claudeProxy,
+    config.OPENCODE_E2B_TEMPLATE,
   );
   const queue = await createTaskQueue(worker, config.REDIS_URL);
 
@@ -61,6 +62,7 @@ async function bootstrap() {
     worker,
     tokenManager,
     claudeProxy,
+    enableOpenCodeSample: config.ENABLE_OPENCODE_SAMPLE,
   });
 
   console.log(`Cloud Worker API listening at http://localhost:${server.port}`);

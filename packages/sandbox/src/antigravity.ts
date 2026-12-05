@@ -42,6 +42,7 @@ test -x '${AGY_BINARY}'
     },
   }));
   await sandbox.writeFile(AGY_RUNNER, await readFile(new URL("./agent/antigravity-runner.mjs", import.meta.url), "utf8"));
+  await sandbox.writeFile(`${AGY_DIR}/acp-runner.mjs`, await readFile(new URL("./agent/acp-runner.mjs", import.meta.url), "utf8"));
 }
 
 async function readLoginFile(sandbox: SandboxManager) {

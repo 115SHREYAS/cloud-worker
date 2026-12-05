@@ -23,6 +23,7 @@ import {
   StreamEventSchema,
 } from "@cloud-worker/shared";
 import { AGY_DIR, AGY_RUNNER, ANTIGRAVITY_VERIFICATION_EXIT_CODE } from "./antigravity";
+import { OPENCODE_DIR, OPENCODE_RUNNER, OPENCODE_SAMPLE_MODEL } from "./opencode";
 import {
   ensureCodexSdkRunner,
   CODEX_RUNNER_SCRIPT,
@@ -67,7 +68,9 @@ export class AgentSession {
     const startTime = Date.now();
     const isContinue = runOptions?.isContinue ?? this.config.isContinue ?? false;
 
-    if (provider === "antigravity") return this.runAntigravity(prompt, { isContinue });
+    if (provider === "antigravity" || provider === "opencode") {
+      return this.runSampleAcp(provider, prompt, isContinue);
+    }
 
     // 1. Inject subscription authentication or API key
     await this.injectAuth(provider);
@@ -278,16 +281,17 @@ export class AgentSession {
     return config.provider === "codex" || config.provider === undefined ? config : undefined;
   }
 
-  private async runAntigravity(prompt: string, { isContinue = false }: AgentRunOptions = {}): Promise<AgentSessionResult> {
+  private async runSampleAcp(provider: "antigravity" | "opencode", prompt: string, isContinue: boolean): Promise<AgentSessionResult> {
     const cwd = this.config.cwd ?? "/workspace";
     const startCommit = await this.getCurrentCommit(cwd);
-    const promptPath = `${AGY_DIR}/prompt.txt`;
+    const openCode = provider === "opencode";
+    const promptPath = `${openCode ? OPENCODE_DIR : AGY_DIR}/prompt.txt`;
     let output = "";
     let finalMessage: string | undefined;
     let sdkUsage: AgentSdkUsageSummary | undefined;
     const taskId = this.config.taskId;
     const emitLine = async (line: string) => {
-      if (!taskId || !line) return;
+      if (!line) return;
       let entry: unknown;
       try {
         entry = JSON.parse(line);
@@ -295,19 +299,25 @@ export class AgentSession {
         return;
       }
       if (typeof entry !== "object" || entry === null) return;
-      const event = StreamEventSchema.safeParse({ ...entry, taskId, timestamp: Date.now() });
+      const event = StreamEventSchema.safeParse({ ...entry, taskId: taskId ?? "sample", timestamp: Date.now() });
       if (!event.success) return;
       if (event.data.type === "agent_message") finalMessage = event.data.message;
       if (event.data.type === "usage") {
         const { inputTokens, cachedInputTokens, outputTokens, totalTokens } = event.data;
         sdkUsage = { inputTokens, cachedInputTokens, outputTokens, totalTokens };
       }
-      await this.config.onEvent?.([event.data]);
+      if (taskId) await this.config.onEvent?.([event.data]);
     };
 
-    await this.sandbox.writeFile(promptPath, `${prompt.trim()}\n\nUse node --test for the sample repository. Leave commits to Cloud Worker.`);
+    const promptText = openCode
+      ? `Use the file tools to inspect and edit the sample. Use the shell only for node --test. Leave commits to Cloud Worker.\n\n${prompt.trim()}`
+      : `${prompt.trim()}\n\nUse node --test for the sample repository. Leave commits to Cloud Worker.`;
+    await this.sandbox.writeFile(promptPath, promptText);
     try {
-      const result = await this.sandbox.exec(`node '${AGY_RUNNER}' run '${promptPath}' ${isContinue}`, {
+      const command = openCode
+        ? `node '${OPENCODE_RUNNER}' '${promptPath}' ${isContinue} '${OPENCODE_SAMPLE_MODEL}'`
+        : `node '${AGY_RUNNER}' run '${promptPath}' ${isContinue}`;
+      const result = await this.sandbox.exec(command, {
         cwd,
         timeoutMs: this.config.timeoutMs ?? 600_000,
         onStdout: async (chunk) => {
@@ -320,7 +330,7 @@ export class AgentSession {
       return {
         ...result,
         stdout: finalMessage ?? "",
-        stderr: result.exitCode === null ? "The Antigravity turn was interrupted or timed out." : result.stderr,
+        stderr: result.exitCode === null ? `The ${openCode ? "OpenCode" : "Antigravity"} turn was interrupted or timed out.` : result.stderr,
         diff: result.exitCode === 0 && !this.config.signal?.aborted ? await this.captureFullDiff(cwd, startCommit) : "",
         finalMessage,
         sdkUsage,

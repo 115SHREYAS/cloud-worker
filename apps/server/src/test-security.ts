@@ -32,10 +32,48 @@ import { TaskWorker } from "./queue/task-worker.ts";
 import { createServer } from "./server.ts";
 import { createSessionToken } from "./security/session.ts";
 import { encryptCredential, decryptCredential } from "./security/crypto.ts";
-import { ANTIGRAVITY_SAMPLE_REPO, TaskSchema } from "@cloud-worker/shared";
+import { ANTIGRAVITY_SAMPLE_REPO, SAMPLE_REPO, TaskSchema } from "@cloud-worker/shared";
+import { OPENCODE_SAMPLE_MODEL } from "@cloud-worker/sandbox";
 import { z } from "zod";
 
 describe("Phase 6 Security & Hardening Controls", () => {
+  it("limits OpenCode to the enabled sample and selects the model on the server", async () => {
+    const repo = new MemoryTaskRepository();
+    const eventBus = new MemoryEventBus();
+    const enqueued: string[] = [];
+    const queue = {
+      enqueue: async (id: string) => { enqueued.push(id); },
+      cancel: async () => false,
+      close: async () => {},
+    };
+    const defaults = createServer({ port: 0, repo, eventBus, queue });
+    const enabled = createServer({ port: 0, repo, eventBus, queue, enableOpenCodeSample: true });
+    const token = createSessionToken({ sub: "opencode-owner", username: "opencode-owner", email: "sample@example.test", avatarUrl: "" });
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    const input = { harness: "opencode", model: "paid-model", prompt: "Add one test", repo: SAMPLE_REPO };
+    try {
+      const available = await fetch(new URL("/api/sample-harnesses", enabled.url), { headers });
+      expect(await available.json()).toEqual(["opencode", "antigravity"]);
+      const disabled = await fetch(new URL("/api/tasks", defaults.url), { method: "POST", headers, body: JSON.stringify(input) });
+      expect(disabled.status).toBe(403);
+      const url = new URL("/api/tasks", enabled.url);
+      const external = await fetch(url, {
+        method: "POST", headers, body: JSON.stringify({ ...input, repo: { ...SAMPLE_REPO, installationId: 7 } }),
+      });
+      expect(external.status).toBe(400);
+      const created = await fetch(url, { method: "POST", headers, body: JSON.stringify(input) });
+      expect(created.status).toBe(201);
+      const { task } = z.object({ task: TaskSchema }).parse(await created.json());
+      expect(task.harness).toBe("opencode");
+      expect(task.model).toBe(OPENCODE_SAMPLE_MODEL);
+      expect(enqueued).toEqual([task.id]);
+    } finally {
+      defaults.stop();
+      enabled.stop();
+      await eventBus.close();
+    }
+  });
+
   it("scopes Antigravity sign-in to the task owner and the sample repository", async () => {
     const repo = new MemoryTaskRepository();
     const eventBus = new MemoryEventBus();

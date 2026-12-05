@@ -33,15 +33,21 @@ export type RepoRef = z.infer<typeof RepoRefSchema>;
 export const ReasoningEffortSchema = z.enum(["none", "low", "medium", "high"]);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
-export const HarnessSchema = z.enum(["codex", "claude", "antigravity"]);
+export const SampleHarnessSchema = z.enum(["antigravity", "opencode"]);
+export type SampleHarness = z.infer<typeof SampleHarnessSchema>;
+export const HarnessSchema = z.enum(["codex", "claude", ...SampleHarnessSchema.options]);
 export type Harness = z.infer<typeof HarnessSchema>;
 
-export const ANTIGRAVITY_SAMPLE_REPO = { owner: "cloud-worker", repo: "sample", branch: "main" } satisfies RepoRef;
+export const SAMPLE_REPO = { owner: "cloud-worker", repo: "sample", branch: "main" } satisfies RepoRef;
 
-export function isAntigravitySampleRepo(repo: RepoRef): boolean {
-  return repo.owner === ANTIGRAVITY_SAMPLE_REPO.owner && repo.repo === ANTIGRAVITY_SAMPLE_REPO.repo &&
-    repo.branch === ANTIGRAVITY_SAMPLE_REPO.branch && !repo.installationId && !repo.baseCommit;
+export function isSampleRepo(repo: RepoRef): boolean {
+  return repo.owner === SAMPLE_REPO.owner && repo.repo === SAMPLE_REPO.repo &&
+    repo.branch === SAMPLE_REPO.branch && repo.installationId === undefined && repo.baseCommit === undefined;
 }
+
+// Preserve the sample names used by existing callers.
+export const ANTIGRAVITY_SAMPLE_REPO = SAMPLE_REPO;
+export const isAntigravitySampleRepo = isSampleRepo;
 
 export interface ModelOption {
   id: string;

@@ -125,12 +125,12 @@ function OnboardingWizard() {
     router.push("/");
   }, [selectedProvider, authMode, router]);
 
-  async function launchAntigravitySample() {
+  async function launchSample() {
     setLaunchingSample(true);
     setSampleError(false);
     try {
       await updateOnboarding({ onboardingCompleted: true });
-      router.push("/?sample=antigravity");
+      router.push("/?sample=1");
     } catch {
       setSampleError(true);
       setLaunchingSample(false);
@@ -475,7 +475,7 @@ function OnboardingWizard() {
                     CLI agent harnesses
                   </h2>
                   <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                    Runs Codex, Claude Agent, or Google Antigravity inside the VM using the provider credentials you connect.
+                    Coding agents run directly inside the VM. When available, the OpenCode sample uses a free model without a provider account.
                   </p>
                 </div>
               </div>
@@ -500,12 +500,12 @@ function OnboardingWizard() {
             <div className="flex flex-wrap justify-end gap-3 pt-4 border-t border-zinc-900">
               <button
                 type="button"
-                onClick={launchAntigravitySample}
+                onClick={launchSample}
                 disabled={launchingSample}
                 className="flex items-center gap-2 rounded-lg border border-zinc-700 px-4 py-2.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 disabled:opacity-50"
               >
                 <Sparkles className="h-3.5 w-3.5 text-blue-400" />
-                {launchingSample ? "Opening sample…" : "Try Google Antigravity on a sample repo"}
+                {launchingSample ? "Opening sample…" : "Try a sample task"}
               </button>
               <button
                 type="button"

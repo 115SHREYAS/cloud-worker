@@ -7,11 +7,12 @@ import {
   AVAILABLE_MODELS,
   AntigravityCodeSchema,
   AntigravityVerificationRetrySchema,
-  isAntigravitySampleRepo,
+  isSampleRepo,
+  type SampleHarness,
   type StreamEvent,
   type GitHubInstallation,
 } from "@cloud-worker/shared";
-import { SandboxManager, readAntigravityChallenge, readAntigravityVerificationUrl, submitAntigravityCode, type AgentProvider } from "@cloud-worker/sandbox";
+import { OPENCODE_SAMPLE_MODEL, SandboxManager, readAntigravityChallenge, readAntigravityVerificationUrl, submitAntigravityCode, type AgentProvider } from "@cloud-worker/sandbox";
 import type { TaskRepository } from "./db/repository.ts";
 import type { EventBus } from "./events/event-bus.ts";
 import { dedupeReplayOverlap } from "./events/replay.ts";
@@ -45,6 +46,7 @@ export interface ServerOptions {
   tokenManager?: GitHubTokenManager;
   taskLimiter?: RateLimiter;
   webhookLimiter?: RateLimiter;
+  enableOpenCodeSample?: boolean;
 }
 
 function buildCorsHeaders(origin: string | null): Record<string, string> {
@@ -109,6 +111,9 @@ export function createServer(options: ServerOptions) {
   const { port = 3001, repo, eventBus, queue, worker, tokenManager } = options;
   const taskLimiter = options.taskLimiter ?? new RateLimiter({ windowMs: 60_000, maxRequests: 20 });
   const webhookLimiter = options.webhookLimiter ?? new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
+  const sampleHarnesses: SampleHarness[] = options.enableOpenCodeSample
+    ? ["opencode", "antigravity"]
+    : ["antigravity"];
 
   async function ownedInstallations(session: SessionPayload): Promise<GitHubInstallation[]> {
     if (!session.githubId || !tokenManager?.isConfigured()) return [];
@@ -172,6 +177,11 @@ export function createServer(options: ServerOptions) {
           );
         }
 
+        if (path === "/api/sample-harnesses" && method === "GET") {
+          if (!session) return unauthorized(CORS_HEADERS);
+          return Response.json(sampleHarnesses, { headers: CORS_HEADERS });
+        }
+
         // List tasks (session user's tasks only)
         if (path === "/api/tasks" && method === "GET") {
           if (!session) return unauthorized(CORS_HEADERS);
@@ -215,8 +225,12 @@ export function createServer(options: ServerOptions) {
           }
 
           const input = parsed.data;
-          if (isAntigravitySampleRepo(input.repo) !== (input.harness === "antigravity")) {
-            return Response.json({ error: "Use Google Antigravity with the Cloud Worker sample repository." }, { status: 400, headers: CORS_HEADERS });
+          const sampleHarness = input.harness === "antigravity" || input.harness === "opencode";
+          if (isSampleRepo(input.repo) !== sampleHarness) {
+            return Response.json({ error: "Choose OpenCode or Google Antigravity for the Cloud Worker sample repository." }, { status: 400, headers: CORS_HEADERS });
+          }
+          if (input.harness === "opencode" && !options.enableOpenCodeSample) {
+            return Response.json({ error: "The OpenCode sample is unavailable on this server." }, { status: 403, headers: CORS_HEADERS });
           }
           const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           const workingBranch = `agent/patch-${taskId}`;
@@ -237,7 +251,10 @@ export function createServer(options: ServerOptions) {
             }
           }
 
-          const task = await repo.createTask(taskId, input, workingBranch, session.sub);
+          const taskInput = input.harness === "opencode"
+            ? { ...input, model: OPENCODE_SAMPLE_MODEL, reasoningEffort: undefined }
+            : input;
+          const task = await repo.createTask(taskId, taskInput, workingBranch, session.sub);
           await queue.enqueue(taskId);
 
           return Response.json({ task }, { status: 201, headers: CORS_HEADERS });
@@ -452,7 +469,7 @@ export function createServer(options: ServerOptions) {
             completedAt: new Date().toISOString(),
           });
 
-          if (!cancelled && task.harness === "antigravity" && task.sandboxId) {
+          if (!cancelled && isSampleRepo(task.repo) && task.sandboxId) {
             await SandboxManager.connect(task.sandboxId, undefined, 1000).then((sandbox) => sandbox.destroy()).catch(() => {});
           }
 

@@ -2,10 +2,11 @@
 
 import { useEffect, useState, useCallback, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { ANTIGRAVITY_SAMPLE_REPO } from "@cloud-worker/shared";
-import type { Task, UserPublicProfile, CreateTaskInput } from "@cloud-worker/shared";
+import { SAMPLE_REPO, SampleHarnessSchema } from "@cloud-worker/shared";
+import type { Task, UserPublicProfile, CreateTaskInput, SampleHarness } from "@cloud-worker/shared";
 import {
   fetchTasks,
+  fetchSampleHarnesses,
   getCurrentUser,
   createTask,
   fetchGitHubRepositories,
@@ -62,6 +63,8 @@ export default function DashboardPage() {
   // Repositories state: null by default per user specification
   const [availableRepos, setAvailableRepos] = useState<InstalledRepoItem[]>([]);
   const [selectedRepo, setSelectedRepo] = useState<SelectedRepoRef | null>(null);
+  const [sampleHarnesses, setSampleHarnesses] = useState<SampleHarness[]>(["antigravity"]);
+  const [initialSampleHarness, setInitialSampleHarness] = useState<SampleHarness>();
 
   const loadTasks = useCallback(async () => {
     setIsLoading(true);
@@ -101,8 +104,11 @@ export default function DashboardPage() {
           }
 
           const returnUrl = new URL(window.location.href);
-          if (returnUrl.searchParams.get("sample") === "antigravity") {
-            setSelectedRepo(ANTIGRAVITY_SAMPLE_REPO);
+          const sample = returnUrl.searchParams.get("sample");
+          const requestedHarness = SampleHarnessSchema.safeParse(sample);
+          if (sample === "1" || requestedHarness.success) {
+            setSelectedRepo(SAMPLE_REPO);
+            if (requestedHarness.success) setInitialSampleHarness(requestedHarness.data);
             returnUrl.searchParams.delete("sample");
             window.history.replaceState(null, "", returnUrl);
           }
@@ -113,7 +119,13 @@ export default function DashboardPage() {
           }
 
           // Load tasks and connected repositories for user
-          await Promise.all([loadTasks(), loadRepositories()]);
+          await Promise.all([
+            loadTasks(),
+            loadRepositories(),
+            fetchSampleHarnesses().then((harnesses) => {
+              if (!ignore && harnesses.length > 0) setSampleHarnesses(harnesses);
+            }).catch(() => {}),
+          ]);
         } else {
           setCurrentUser(null);
         }
@@ -306,6 +318,8 @@ export default function DashboardPage() {
             <T3TaskComposer
               selectedRepo={selectedRepo}
               availableRepos={availableRepos}
+              sampleHarnesses={sampleHarnesses}
+              initialSampleHarness={initialSampleHarness}
               onSelectRepo={(r) => setSelectedRepo(r)}
               onClearRepo={() => setSelectedRepo(null)}
               onSubmit={handleCreateTask}

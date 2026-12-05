@@ -3,14 +3,16 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import {
   AVAILABLE_MODELS,
-  ANTIGRAVITY_SAMPLE_REPO,
+  SAMPLE_REPO,
   DEFAULT_CLAUDE_MODEL,
   getAvailableModels,
-  isAntigravitySampleRepo,
+  isSampleRepo,
+  SampleHarnessSchema,
   resolveClaudeModel,
   type CreateTaskInput,
   type ReasoningEffort,
   type ModelOption,
+  type SampleHarness,
 } from "@cloud-worker/shared";
 import {
   fetchGitHubBranches,
@@ -51,6 +53,8 @@ export interface SelectedRepoRef {
 interface T3TaskComposerProps {
   selectedRepo: SelectedRepoRef | null;
   availableRepos: InstalledRepoItem[];
+  sampleHarnesses: SampleHarness[];
+  initialSampleHarness?: SampleHarness;
   onSelectRepo: (repo: SelectedRepoRef) => void;
   onClearRepo?: () => void;
   onSubmit: (input: CreateTaskInput) => Promise<void>;
@@ -61,6 +65,7 @@ interface T3TaskComposerProps {
 }
 
 const SAMPLE_PROMPT = "Add support for a custom greeting and cover it with a test.";
+const SAMPLE_HARNESS_LABELS = { opencode: "OpenCode", antigravity: "Google Antigravity" } satisfies Record<SampleHarness, string>;
 
 const reasoningOptions = [
   { value: "none", label: "None" },
@@ -72,6 +77,8 @@ const reasoningOptions = [
 export function T3TaskComposer({
   selectedRepo,
   availableRepos,
+  sampleHarnesses,
+  initialSampleHarness,
   onSelectRepo,
   onClearRepo,
   onSubmit,
@@ -80,8 +87,12 @@ export function T3TaskComposer({
   defaultAuthMode = "subscription",
   onOpenRepositorySettings,
 }: T3TaskComposerProps) {
-  const isSample = !!selectedRepo && isAntigravitySampleRepo(selectedRepo);
+  const isSample = !!selectedRepo && isSampleRepo(selectedRepo);
   const [prompt, setPrompt] = useState(() => isSample ? SAMPLE_PROMPT : "");
+  const [sampleSelection, setSampleSelection] = useState(initialSampleHarness);
+  const sampleHarness = sampleSelection && sampleHarnesses.includes(sampleSelection)
+    ? sampleSelection
+    : sampleHarnesses[0] ?? "antigravity";
 
   // Harness & Model selection
   const [harness, setHarness] = useState<"codex" | "claude">(() => {
@@ -150,7 +161,7 @@ export function T3TaskComposer({
 
   // Fetch real branches from GitHub whenever selectedRepo changes
   useEffect(() => {
-    if (!selectedRepo || isAntigravitySampleRepo(selectedRepo)) return;
+    if (!selectedRepo || isSampleRepo(selectedRepo)) return;
 
     const repo = selectedRepo;
     let ignore = false;
@@ -288,12 +299,12 @@ export function T3TaskComposer({
       repo: {
         owner: selectedRepo.owner,
         repo: selectedRepo.repo,
-        branch: isSample ? ANTIGRAVITY_SAMPLE_REPO.branch : selectedBranch || selectedRepo.branch || "main",
+        branch: isSample ? SAMPLE_REPO.branch : selectedBranch || selectedRepo.branch || "main",
         installationId: selectedRepo.installationId,
       },
       prompt: prompt.trim(),
-      harness: isSample ? "antigravity" : harness,
-      model: isSample ? "antigravity" : selectedModelObj.id,
+      harness: isSample ? sampleHarness : harness,
+      model: isSample ? sampleHarness : selectedModelObj.id,
       reasoningEffort: !isSample && selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
     });
   };
@@ -321,14 +332,14 @@ export function T3TaskComposer({
           <button
             type="button"
             onClick={() => {
-              onSelectRepo(ANTIGRAVITY_SAMPLE_REPO);
-              setSelectedBranch("main");
+              onSelectRepo(SAMPLE_REPO);
+              setSelectedBranch(SAMPLE_REPO.branch);
               setPrompt(SAMPLE_PROMPT);
             }}
             className="mt-5 inline-flex items-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-200 hover:bg-blue-500/20"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Try Google Antigravity on a sample repo
+            Try a sample task
           </button>
 
           {/* Repo Selection Box */}
@@ -579,10 +590,28 @@ export function T3TaskComposer({
 
           <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] items-center gap-1 border-t border-line pt-2.5 sm:gap-2">
             {isSample ? (
-              <span className="col-span-3 inline-flex items-center gap-2 text-xs text-zinc-300">
-                <Sparkles size={15} className="shrink-0 text-accent" />
-                Google Antigravity · Sign in to start this task
-              </span>
+                <div className="col-span-3 flex flex-wrap items-center gap-2 text-xs text-zinc-300">
+                  <select
+                    aria-label="Sample harness"
+                    aria-describedby="sample-harness-details"
+                    value={sampleHarness}
+                    disabled={isSubmitting}
+                    onChange={(event) => setSampleSelection(SampleHarnessSchema.parse(event.target.value))}
+                    className="rounded-lg border border-[#242634] bg-[#12131b] px-2.5 py-1 font-medium text-zinc-200 focus-visible:outline-2 focus-visible:outline-blue-400"
+                  >
+                    {sampleHarnesses.map((choice) => (
+                      <option key={choice} value={choice}>{SAMPLE_HARNESS_LABELS[choice]}</option>
+                    ))}
+                  </select>
+                  <span id="sample-harness-details">
+                    {sampleHarness === "opencode" ? (
+                      <>
+                        Free model · No provider sign-in. Keep prompts free of sensitive data.{" "}
+                        <a href="https://opencode.ai/docs/console/models/#free-models" target="_blank" rel="noreferrer" className="text-blue-300 underline">Model data terms</a>
+                      </>
+                    ) : "Google sign-in required for this task"}
+                  </span>
+                </div>
             ) : <>
             <label className="cw-composer-trigger relative grid size-9 place-items-center" title={harness === "codex" ? "OpenAI Codex" : "Claude Agent"}>
               <ProviderIcon provider={harness} />
