@@ -22,7 +22,7 @@ export interface TaskStreamState {
   terminalOutput: string;
   thoughts: Array<{ thought: string; timestamp: number }>;
   toolCalls: ToolCallItem[];
-  diff: string;
+  diff: string | undefined;
   pullRequestUrl: string | null;
   error: string | null;
   isConnected: boolean;
@@ -49,7 +49,7 @@ export function useTaskStream(
   const [terminalOffset, setTerminalOffset] = useState(0);
   const [thoughts, setThoughts] = useState<Array<{ thought: string; timestamp: number }>>([]);
   const [toolCalls, setToolCalls] = useState<ToolCallItem[]>([]);
-  const [diff, setDiff] = useState<string>("");
+  const [diff, setDiff] = useState<string>();
   const [pullRequestUrl, setPullRequestUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isConnected, setIsConnected] = useState<boolean>(false);

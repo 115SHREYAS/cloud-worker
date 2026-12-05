@@ -115,7 +115,15 @@ async function run(promptPath, continued) {
         const tool = { execute: "bash", read: "read_file", edit: "write_file" }[update.kind];
         if (!tool) return;
         tools.set(update.toolCallId, tool);
-        emit({ type: "tool_call", callId: update.toolCallId, tool, args: { description: String(update.title ?? "").slice(0, 1024) } });
+        const path = Array.isArray(update.locations)
+          ? update.locations.find((location) => typeof location?.path === "string" && location.path)?.path
+          : undefined;
+        emit({
+          type: "tool_call",
+          callId: update.toolCallId,
+          tool,
+          args: { path, description: String(update.title ?? "").slice(0, 1024) },
+        });
       } else if (update?.sessionUpdate === "tool_call_update" && ["completed", "failed"].includes(update.status)) {
         const tool = tools.get(update.toolCallId);
         if (!tool) return;

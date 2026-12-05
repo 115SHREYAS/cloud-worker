@@ -200,7 +200,7 @@ export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskW
     initialQueuedPrompt: task.queuedPrompt || null,
   });
   const effectivePullRequestUrl = pullRequestUrl || task.pullRequestUrl;
-  const currentDiff = diff || task.diff || "";
+  const currentDiff = diff ?? task.diff ?? "";
   const taskStatus = taskStatuses[status];
 
   useEffect(() => {

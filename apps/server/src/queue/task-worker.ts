@@ -740,7 +740,7 @@ export class TaskWorker {
           // Capture cumulative diff against base branch
           let finalDiff: string | undefined;
           const branchDiffResult = await sandbox.exec(`git diff "${baseBranch}...HEAD"`, { cwd: "/workspace" });
-          if (branchDiffResult.exitCode === 0 && branchDiffResult.stdout.trim().length > 0) {
+          if (branchDiffResult.exitCode === 0) {
             finalDiff = branchDiffResult.stdout;
           } else {
             const headDiffResult = await sandbox.exec("git diff HEAD~1", { cwd: "/workspace" });
@@ -754,7 +754,7 @@ export class TaskWorker {
           const revCountResult = await sandbox.exec(`git rev-list --count "${baseBranch}..HEAD"`, { cwd: "/workspace" });
           const newCommitsCount = parseInt(revCountResult.stdout.trim(), 10) || 0;
 
-          if (finalDiff) {
+          if (finalDiff !== undefined) {
             await this.repo.updateTask(taskId, { diff: finalDiff, tokenUsage: cumulativeUsage });
             await this.emitAndLog({
               type: "diff",

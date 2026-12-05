@@ -788,15 +788,11 @@ export async function createTaskRepository(connectionString?: string): Promise<T
     return new MemoryTaskRepository();
   }
 
+  const testClient = postgres(url, { max: 1, connect_timeout: 10 });
   try {
-    const testClient = postgres(url, { max: 1, connect_timeout: 10 });
     await testClient`SELECT 1`;
-    await testClient.end();
-
-    const repo = new DrizzleTaskRepository(url);
-    console.log("[db] Connected to PostgreSQL with Drizzle ORM.");
-    return repo;
   } catch (err) {
+    await testClient.end();
     if (isProduction) {
       throw new Error(
         `[db] Cannot reach PostgreSQL in production — refusing to fall back to in-memory ` +
@@ -806,4 +802,25 @@ export async function createTaskRepository(connectionString?: string): Promise<T
     console.warn("[db] PostgreSQL connection failed. Falling back to MemoryTaskRepository:", err);
     return new MemoryTaskRepository();
   }
+
+  try {
+    // Existing installations predate the nullable harness field. Readers and
+    // writers both need it before the server starts accepting requests.
+    const [schema] = await testClient<{ has_harness: boolean }[]>`
+      SELECT EXISTS (
+        SELECT FROM pg_catalog.pg_attribute
+        WHERE attrelid = 'tasks'::regclass AND attname = 'harness' AND NOT attisdropped
+      ) AS has_harness
+    `;
+    if (!schema?.has_harness) {
+      await testClient`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS harness text`;
+    }
+  } catch (err) {
+    throw new Error("[db] Could not prepare the tasks schema. Apply it with pnpm db:push using a database owner account.", { cause: err });
+  } finally {
+    await testClient.end();
+  }
+
+  console.log("[db] Connected to PostgreSQL with Drizzle ORM.");
+  return new DrizzleTaskRepository(url);
 }

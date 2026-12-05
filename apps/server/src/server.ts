@@ -429,13 +429,15 @@ export function createServer(options: ServerOptions) {
             await SandboxManager.connect(task.sandboxId, undefined, 1000).then((sandbox) => sandbox.destroy()).catch(() => {});
           }
 
-          await eventBus.publish({
+          const cancellation: StreamEvent = {
             type: "status",
             taskId,
             status: "cancelled",
             message: "Task cancelled by user",
             timestamp: Date.now(),
-          });
+          };
+          await repo.saveLog(taskId, cancellation);
+          await eventBus.publish(cancellation);
 
           return Response.json({ success: true, taskId, cancelled }, { headers: CORS_HEADERS });
         }

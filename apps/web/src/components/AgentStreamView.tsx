@@ -168,11 +168,13 @@ function useProcessedStreamItems({
         const cmd =
           (event.args.command as string) ||
           (event.args.cmd as string) ||
+          (event.args.description as string) ||
           JSON.stringify(event.args);
         const path =
           (event.args.targetFile as string) ||
           (event.args.path as string) ||
           (event.args.filePath as string) ||
+          (event.args.description as string) ||
           "";
         const q = (event.args.query as string) || (event.args.regex as string) || "";
         const rawChange = event.args.change as string | undefined;

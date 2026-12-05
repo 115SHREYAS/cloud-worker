@@ -71,6 +71,12 @@ describe("Phase 6 Security & Hardening Controls", () => {
       expect(await inactive.json()).toEqual({ challenge: null });
       expect((await fetch(authUrl, { method: "POST", headers: owner, body: JSON.stringify({ code: "test-code" }) })).status).toBe(409);
       expect(await repo.getLogs(task.id)).toEqual([]);
+
+      await repo.updateTask(task.id, { status: "awaiting_auth" });
+      await repo.saveLog(task.id, { type: "status", taskId: task.id, status: "awaiting_auth", timestamp: Date.now() });
+      const cancelled = await fetch(new URL(`/api/tasks/${task.id}/cancel`, server.url), { method: "POST", headers: owner });
+      expect(cancelled.ok).toBe(true);
+      expect((await repo.getLogs(task.id)).at(-1)).toMatchObject({ type: "status", status: "cancelled" });
     } finally {
       server.stop();
     }
