@@ -19,12 +19,14 @@ export interface TaskStreamState {
   status: TaskStatus;
   events: StreamEvent[];
   terminalBuffer: string;
+  terminalOutput: string;
   thoughts: Array<{ thought: string; timestamp: number }>;
   toolCalls: ToolCallItem[];
   diff: string;
   pullRequestUrl: string | null;
   error: string | null;
   isConnected: boolean;
+  isReconnecting: boolean;
   isFinished: boolean;
   currentTurn: number;
   queuedPrompt: string | null;
@@ -44,12 +46,14 @@ export function useTaskStream(
   const [status, setStatus] = useState<TaskStatus>(options?.initialStatus || "pending");
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [terminalBuffer, setTerminalBuffer] = useState<string>("");
+  const [terminalOffset, setTerminalOffset] = useState(0);
   const [thoughts, setThoughts] = useState<Array<{ thought: string; timestamp: number }>>([]);
   const [toolCalls, setToolCalls] = useState<ToolCallItem[]>([]);
   const [diff, setDiff] = useState<string>("");
   const [pullRequestUrl, setPullRequestUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isConnected, setIsConnected] = useState<boolean>(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
   const [currentTurn, setCurrentTurn] = useState<number>(options?.initialTurn || 1);
   const [queuedPrompt, setQueuedPrompt] = useState<string | null>(options?.initialQueuedPrompt || null);
 
@@ -65,17 +69,13 @@ export function useTaskStream(
   const seenEventKeysRef = useRef<Set<string>>(new Set());
 
   const clearTerminal = useCallback(() => {
-    setTerminalBuffer("");
-  }, []);
+    setTerminalOffset(terminalBuffer.length);
+  }, [terminalBuffer.length]);
 
   const cancel = useCallback(async () => {
     if (!taskId) return;
-    try {
-      await apiCancelTask(taskId);
-      setStatus("cancelled");
-    } catch (err) {
-      console.error("Failed to cancel task:", err);
-    }
+    await apiCancelTask(taskId);
+    setStatus("cancelled");
   }, [taskId]);
 
   useEffect(() => {
@@ -86,7 +86,16 @@ export function useTaskStream(
     const streamUrl = `${API_BASE}/api/tasks/${taskId}/stream`;
     const eventSource = new EventSource(streamUrl);
 
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    const closeStream = () => {
+      clearTimeout(closeTimer);
+      eventSource.close();
+      setIsConnected(false);
+      setIsReconnecting(false);
+    };
+
     eventSource.onopen = () => {
+      setIsReconnecting(false);
       setIsConnected(true);
       setError(null);
     };
@@ -164,8 +173,10 @@ export function useTaskStream(
               event.status === "failed" ||
               event.status === "cancelled"
             ) {
-              eventSource.close();
-              setIsConnected(false);
+              // Legacy logs may end at status, while current runs publish
+              // a trailing done or error event with the actual result.
+              clearTimeout(closeTimer);
+              closeTimer = setTimeout(closeStream, 5000);
             }
             break;
           }
@@ -183,15 +194,13 @@ export function useTaskStream(
             if (event.pullRequestUrl) {
               setPullRequestUrl(event.pullRequestUrl);
             }
-            eventSource.close();
-            setIsConnected(false);
+            closeStream();
             break;
           }
           case "error": {
             setError(event.message);
             setStatus("failed");
-            eventSource.close();
-            setIsConnected(false);
+            closeStream();
             break;
           }
         }
@@ -202,11 +211,12 @@ export function useTaskStream(
 
     eventSource.onerror = () => {
       setIsConnected(false);
+      setIsReconnecting(true);
     };
 
     return () => {
+      clearTimeout(closeTimer);
       eventSource.close();
-      setIsConnected(false);
     };
   }, [taskId]);
 
@@ -217,12 +227,14 @@ export function useTaskStream(
     status,
     events,
     terminalBuffer,
+    terminalOutput: terminalBuffer.slice(terminalOffset),
     thoughts,
     toolCalls,
     diff,
     pullRequestUrl,
     error,
     isConnected,
+    isReconnecting,
     isFinished,
     currentTurn,
     queuedPrompt,

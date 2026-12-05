@@ -213,7 +213,7 @@ export default function DashboardPage() {
   return (
     <div
       suppressHydrationWarning
-      className="flex h-dvh w-full overflow-hidden bg-background text-foreground"
+      className="cw-workspace flex h-dvh w-full overflow-hidden bg-background text-foreground"
     >
       {/* Left Side History Panel (Project Stacks like T3 Code) */}
       <ProjectHistoryPanel

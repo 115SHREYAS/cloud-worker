@@ -3,15 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { Copy, Check, Trash2, ArrowDown } from "lucide-react";
+import { Copy, Check, Eraser, ArrowDown, Terminal as TerminalIcon } from "lucide-react";
 
 interface TerminalViewProps {
   buffer: string;
   onClear?: () => void;
-  status?: string;
 }
 
-export function TerminalView({ buffer, onClear, status }: TerminalViewProps) {
+export function TerminalView({ buffer, onClear }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -143,53 +142,44 @@ export function TerminalView({ buffer, onClear, status }: TerminalViewProps) {
   };
 
   return (
-    <div className="flex flex-col h-full rounded-xl border border-zinc-800 bg-zinc-950 overflow-hidden shadow-sm">
+    <div className="flex h-full min-h-56 flex-col overflow-hidden rounded-lg border border-line bg-background">
       {/* Terminal Toolbar */}
-      <div className="flex items-center justify-between px-4 py-2.5 bg-zinc-900/90 border-b border-zinc-800 text-xs text-zinc-400 select-none">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-rose-500/80 inline-block" />
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block" />
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block" />
-          </div>
-          <span className="font-mono text-zinc-300 font-medium ml-2">xterm-output</span>
-          {status && (
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
-              {status}
-            </span>
-          )}
+      <div className="flex items-center justify-between gap-2 border-b border-line bg-panel px-3 py-1 text-xs text-zinc-400 select-none">
+        <div className="flex min-w-0 items-center gap-2 text-zinc-300">
+          <TerminalIcon size={15} className="shrink-0 text-zinc-400" />
+          <span className="truncate font-medium">Sandbox output</span>
         </div>
 
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={handleScrollToBottom}
-            title="Scroll to bottom"
-            className="p-1.5 rounded hover:bg-zinc-800 hover:text-zinc-200 transition-colors cursor-pointer"
+            title="Scroll to bottom" aria-label="Scroll to bottom"
+            className="cw-icon-button"
           >
             <ArrowDown className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={handleCopy}
-            title="Copy terminal buffer"
-            className="p-1.5 rounded hover:bg-zinc-800 hover:text-zinc-200 transition-colors cursor-pointer"
+            title="Copy terminal buffer" aria-label="Copy terminal buffer"
+            className="cw-icon-button"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-blue-400" /> : <Copy className="w-3.5 h-3.5" />}
           </button>
           <button
             type="button"
             onClick={handleClear}
-            title="Clear terminal"
-            className="p-1.5 rounded hover:bg-zinc-800 hover:text-zinc-200 transition-colors cursor-pointer"
+            title="Clear terminal" aria-label="Clear terminal"
+            className="cw-icon-button"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Eraser className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
       {/* Terminal Viewport */}
-      <div ref={containerRef} className="flex-1 min-h-[360px] p-3 overflow-hidden" />
+      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden p-3" />
     </div>
   );
 }
