@@ -3,7 +3,9 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import {
   AVAILABLE_MODELS,
+  DEFAULT_CLAUDE_MODEL,
   getAvailableModels,
+  resolveClaudeModel,
   type CreateTaskInput,
   type ReasoningEffort,
   type ModelOption,
@@ -77,17 +79,15 @@ export function T3TaskComposer({
     return defaultAuthMode === "api_key" ? "api_key" : "subscription";
   });
   const [harnessModels, setHarnessModels] = useState<ModelOption[]>(() => {
-    const isApi = defaultAuthMode === "api_key";
     const initialProvider = defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
-    return getAvailableModels(initialProvider, isApi);
+    return getAvailableModels(initialProvider, initialProvider === "claude" || defaultAuthMode === "api_key");
   });
   const [selectedModelId, setSelectedModelId] = useState<string>(() => {
-    const isApi = defaultAuthMode === "api_key";
     const initialProvider = defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
-    const available = getAvailableModels(initialProvider, isApi);
-    const found = available.find((m) => m.id === defaultModel);
+    const available = getAvailableModels(initialProvider, initialProvider === "claude" || defaultAuthMode === "api_key");
+    const found = available.find((m) => m.id === resolveClaudeModel(defaultModel));
     if (found) return found.id;
-    return available[0]?.id || (initialProvider === "claude" ? "claude-3-7-sonnet-20250219" : "codex");
+    return available[0]?.id || (initialProvider === "claude" ? DEFAULT_CLAUDE_MODEL : "codex");
   });
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("medium");
 
@@ -127,7 +127,9 @@ export function T3TaskComposer({
     async function loadModels() {
       try {
         const authStatus = await fetchAuthStatus(harness).catch(() => null);
-        const currentMode = authStatus?.authMode || (defaultAuthMode === "api_key" ? "api_key" : "subscription");
+        const currentMode = harness === "claude"
+          ? "api_key"
+          : authStatus?.authMode || (defaultAuthMode === "api_key" ? "api_key" : "subscription");
         if (!ignore && authStatus?.authMode) {
           setHarnessAuthMode(authStatus.authMode);
         }
@@ -147,12 +149,12 @@ export function T3TaskComposer({
           const fallback = getAvailableModels(harness, hasApiKey);
           setHarnessModels(fallback);
           if (!fallback.some((m) => m.id === selectedModelId)) {
-            setSelectedModelId(fallback[0]?.id || (harness === "claude" ? "claude-3-7-sonnet-20250219" : "codex"));
+            setSelectedModelId(fallback[0]?.id || (harness === "claude" ? DEFAULT_CLAUDE_MODEL : "codex"));
           }
         }
       } catch {
         if (!ignore) {
-          const hasApiKey = harnessAuthMode === "api_key";
+          const hasApiKey = harness === "claude" || harnessAuthMode === "api_key";
           const fallback = getAvailableModels(harness, hasApiKey);
           setHarnessModels(fallback);
         }
@@ -292,7 +294,7 @@ export function T3TaskComposer({
     setIsHarnessDropdownOpen(false);
 
     // Pick first available model for this harness
-    const hasApiKey = harnessAuthMode === "api_key";
+    const hasApiKey = newHarness === "claude" || harnessAuthMode === "api_key";
     const newModels = getAvailableModels(newHarness, hasApiKey);
     if (newModels.length > 0) {
       setHarnessModels(newModels);
@@ -529,7 +531,7 @@ export function T3TaskComposer({
                   aria-expanded={isHarnessDropdownOpen}
                 >
                   <ProviderIcon provider={harness} />
-                  <span>{harness === "codex" ? "OpenAI Codex" : "Claude Code"}</span>
+                  <span>{harness === "codex" ? "OpenAI Codex" : "Claude Agent"}</span>
                   <ChevronDown className="h-3 w-3 text-zinc-500" />
                 </button>
 
@@ -565,7 +567,7 @@ export function T3TaskComposer({
                     >
                       <div className="flex items-center gap-2">
                         <ProviderIcon provider="claude" />
-                        <span>Claude Code</span>
+                        <span>Claude Agent</span>
                       </div>
                       {harness === "claude" && <Check className="h-3 w-3 text-blue-400" />}
                     </button>

@@ -35,6 +35,9 @@ export class SandboxManager {
       timeoutMs,
       envs,
       apiKey: config.apiKey,
+      network: config.allowPublicTraffic === undefined ? undefined : {
+        allowPublicTraffic: config.allowPublicTraffic,
+      },
     };
 
     const sandbox = template
@@ -178,6 +181,16 @@ export class SandboxManager {
     this.assertActive();
     const normalizedPath = this.resolvePath(dirPath);
     await this.sandbox.files.makeDir(normalizedPath);
+  }
+
+  /** Prepares the repository root on a fresh E2B image for the unprivileged agent. */
+  public async prepareWorkspace(): Promise<void> {
+    this.assertActive();
+    await this.sandbox.commands.run("install -d -m 0755 -o user -g user /workspace", {
+      cwd: "/",
+      user: "root",
+      timeoutMs: 15_000,
+    });
   }
 
   /**

@@ -17,6 +17,7 @@ export interface SandboxManagerConfig {
   env?: Record<string, string>;
   envs?: Record<string, string>;
   apiKey?: string;
+  allowPublicTraffic?: boolean;
 }
 
 export interface ExecOptions {
@@ -48,14 +49,18 @@ export interface AgentRunOptions {
   isContinue?: boolean;
 }
 
-export interface AgentSessionConfig {
-  provider?: AgentProvider;
+export interface ClaudeProxyConnection {
+  baseUrl: string;
+  token: string;
+}
+
+export type AgentAuthentication =
+  | { provider?: "codex"; authJson?: string; apiKey?: string }
+  | { provider: "claude"; claudeProxy: ClaudeProxyConnection };
+
+export type AgentSessionConfig = AgentAuthentication & {
   model?: string;
   reasoningEffort?: "none" | "low" | "medium" | "high";
-  authJson?: string;
-  apiKey?: string;
-  anthropicBaseUrl?: string;
-  anthropicAuthToken?: string;
   githubToken?: string;
   workingBranch?: string;
   baseBranch?: string;
@@ -69,7 +74,7 @@ export interface AgentSessionConfig {
   onStderr?: (chunk: string) => void | Promise<void>;
   /** Receives structured StreamEvents mapped from Codex SDK thread events. */
   onEvent?: (events: StreamEvent[]) => void | Promise<void>;
-}
+};
 
 export interface AgentSessionResult {
   exitCode: number | null;

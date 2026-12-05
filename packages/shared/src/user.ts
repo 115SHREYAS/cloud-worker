@@ -25,11 +25,23 @@ export const UserPublicProfileSchema = UserSchema.omit({
 
 export type UserPublicProfile = z.infer<typeof UserPublicProfileSchema>;
 
-export const SaveCredentialsInputSchema = z.object({
-  provider: z.enum(["codex", "claude"]),
-  authMode: AuthModeSchema,
-  credential: z.string().min(1, "Credential cannot be empty"),
-});
+export const ClaudeApiKeySchema = z.string().trim().regex(
+  /^sk-ant-api\d+-[A-Za-z0-9_-]+$/,
+  "Enter a Claude Console API key.",
+);
+
+export const SaveCredentialsInputSchema = z.discriminatedUnion("provider", [
+  z.object({
+    provider: z.literal("codex"),
+    authMode: AuthModeSchema,
+    credential: z.string().min(1, "Credential cannot be empty"),
+  }),
+  z.object({
+    provider: z.literal("claude"),
+    authMode: z.literal("api_key"),
+    credential: ClaudeApiKeySchema,
+  }),
+]);
 
 export type SaveCredentialsInput = z.infer<typeof SaveCredentialsInputSchema>;
 

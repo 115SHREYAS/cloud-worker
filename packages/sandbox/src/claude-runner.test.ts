@@ -1,5 +1,7 @@
 import { describe, it, expect } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import {
   parseClaudeRunnerLine,
   mapClaudeSdkEvent,
@@ -16,10 +18,9 @@ import {
 
 describe("Claude Runner Setup & Protocol Integration (@cloud-worker/sandbox)", () => {
   it("verifies constants for the in-VM Claude SDK runner", () => {
-    expect(CLAUDE_RUNNER_DIR).toBe("/home/user/.cloud-worker/claude-runner");
-    expect(CLAUDE_RUNNER_SCRIPT).toBe("/home/user/.cloud-worker/claude-runner/runner.mjs");
+    expect(CLAUDE_RUNNER_DIR).toBe(`/home/user/.cloud-worker/claude-runner-${CLAUDE_SDK_VERSION}`);
+    expect(CLAUDE_RUNNER_SCRIPT).toBe(`${CLAUDE_RUNNER_DIR}/runner.mjs`);
     expect(CLAUDE_SESSION_FILE).toBe("/home/user/.cloud-worker/claude-session-id");
-    expect(CLAUDE_SDK_VERSION).toBe("0.3.319");
   });
 
   it("verifies the runner source script can be read and is valid JavaScript", async () => {
@@ -98,6 +99,108 @@ describe("Claude Runner Setup & Protocol Integration (@cloud-worker/sandbox)", (
 
     const ready = await ensureClaudeSdkRunner(mockSandbox);
     expect(ready).toBe(false);
+  });
+
+  it("does not publish the runner if the package installs but the SDK cannot load", async () => {
+    const writes: string[] = [];
+    const sandbox: Parameters<typeof ensureClaudeSdkRunner>[0] = {
+      exec: async (command) => ({
+        exitCode: command.startsWith("npm install") || command.startsWith("rm -rf") ? 0 : 1,
+        stdout: "",
+        stderr: "",
+        durationMs: 0,
+      }),
+      makeDir: async () => {},
+      writeFile: async (path) => { writes.push(path); },
+    };
+
+    expect(await ensureClaudeSdkRunner(sandbox)).toBe(false);
+    expect(writes).not.toContain(CLAUDE_RUNNER_SCRIPT);
+  });
+
+  it("clears a partial SDK install before trying again", async () => {
+    let cleaned = false;
+    const sandbox: Parameters<typeof ensureClaudeSdkRunner>[0] = {
+      exec: async (command) => {
+        if (command.startsWith("rm -rf")) cleaned = true;
+        const smoke = command.includes("SDK_OK");
+        return {
+          exitCode: command.startsWith("test ") || (smoke && !cleaned) ? 1 : 0,
+          stdout: smoke && cleaned ? "SDK_OK\n" : "",
+          stderr: "",
+          durationMs: 0,
+        };
+      },
+      makeDir: async () => {},
+      writeFile: async () => {},
+    };
+    expect(await ensureClaudeSdkRunner(sandbox)).toBe(true);
+    expect(cleaned).toBe(true);
+  });
+
+  it("reports only new usage after resume and does not repeat a failed turn", async () => {
+    const tempRoot = resolve(tmpdir());
+    const directory = await mkdtemp(join(tempRoot, "cw-claude-runner-"));
+    try {
+      const sdkPath = join(directory, "node_modules", "@anthropic-ai", "claude-agent-sdk");
+      await mkdir(sdkPath, { recursive: true });
+      await writeFile(join(sdkPath, "package.json"), JSON.stringify({ main: "./index.mjs" }));
+      await writeFile(join(sdkPath, "index.mjs"), `
+        const id = "203b32a3-3a20-440f-8591-1674d21d740b";
+        export const getSessionInfo = async (sessionId) => sessionId === id ? { sessionId } : undefined;
+        export function query({ prompt, options }) {
+          const stream = (async function* () {
+            yield { type: "system", subtype: "init", session_id: id };
+            if (prompt === "fail") {
+              yield { type: "assistant", message: { content: [{ type: "text", text: "Started" }] } };
+              throw new Error("Transport failed");
+            }
+            const turns = options.resume ? 2 : 1;
+            yield {
+              type: "result", subtype: "success", session_id: id,
+              usage: { input_tokens: 8, output_tokens: 2 },
+              modelUsage: { sonnet: { inputTokens: 8 * turns, outputTokens: 2 * turns } },
+              total_cost_usd: 0.25 * turns,
+            };
+          })();
+          return Object.assign(stream, { close() {} });
+        }
+      `);
+      const runner = join(directory, "runner.mjs");
+      const promptFile = join(directory, "prompt.txt");
+      await cp(new URL("./agent/claude-runner.mjs", import.meta.url), runner);
+      const run = async (prompt: string, isContinue: boolean) => {
+        await writeFile(promptFile, prompt);
+        const child = Bun.spawnSync(["node", runner], {
+          cwd: directory,
+          env: {
+            ...process.env,
+            CW_PROMPT_FILE: promptFile,
+            CW_SESSION_FILE: join(directory, "session"),
+            CW_CONTINUE: isContinue ? "1" : "0",
+          },
+        });
+        return {
+          exitCode: child.exitCode,
+          lines: child.stdout.toString().split("\n").map(parseClaudeRunnerLine),
+        };
+      };
+
+      expect((await run("first", false)).exitCode).toBe(0);
+      const resumed = await run("second", true);
+      expect(resumed.exitCode).toBe(0);
+      expect(resumed.lines.find((line) => line?.t === "session")).toMatchObject({ resumed: true });
+      expect(resumed.lines.find((line) => line?.t === "result")).toMatchObject({
+        totalCostUsd: 0.25, modelUsage: { sonnet: { inputTokens: 8, outputTokens: 2 } },
+      });
+
+      const failed = await run("fail", true);
+      expect(failed.exitCode).toBe(1);
+      expect(failed.lines.filter((line) => line?.t === "session")).toHaveLength(1);
+      expect(failed.lines.find((line) => line?.t === "result")).toMatchObject({ error: "Transport failed" });
+    } finally {
+      if (dirname(directory) === tempRoot) await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("streams structured events from Claude SDK protocol lines", () => {

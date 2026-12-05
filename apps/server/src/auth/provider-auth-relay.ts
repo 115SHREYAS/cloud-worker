@@ -3,12 +3,11 @@ import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { TaskRepository } from "../db/repository.ts";
-import type { AgentProvider } from "@cloud-worker/sandbox";
 import type { ModelOption, ReasoningEffort } from "@cloud-worker/shared";
 
 export interface ProviderAuthFlow {
   id: string;
-  provider: AgentProvider;
+  provider: "codex";
   userId: string;
   phase: "starting" | "waiting_for_user" | "verifying" | "succeeded" | "failed" | "cancelled";
   authorizationUrl?: string;
@@ -77,7 +76,6 @@ class ProviderAuthRelay {
    */
   public async startLoginFlow(
     repo: TaskRepository,
-    provider: AgentProvider,
     userId: string,
   ): Promise<ProviderAuthFlow> {
     const flowId = crypto.randomUUID();
@@ -86,7 +84,7 @@ class ProviderAuthRelay {
 
     const flow: ProviderAuthFlow = {
       id: flowId,
-      provider,
+      provider: "codex",
       userId,
       phase: "starting",
       message: "Initializing authentication...",
@@ -102,19 +100,11 @@ class ProviderAuthRelay {
       this.activeFlows.delete(flowId);
     }, expiresAt - now).unref();
 
-    if (provider === "codex") {
-      this.runCodexDeviceAuth(repo, entry).catch((err) => {
-        console.error(`[auth-relay] Codex flow ${flowId} error:`, err);
-        flow.phase = "failed";
-        flow.error = err instanceof Error ? err.message : String(err);
-      });
-    } else if (provider === "claude") {
-      this.runClaudeAuth(repo, entry).catch((err) => {
-        console.error(`[auth-relay] Claude flow ${flowId} error:`, err);
-        flow.phase = "failed";
-        flow.error = err instanceof Error ? err.message : String(err);
-      });
-    }
+    this.runCodexDeviceAuth(repo, entry).catch((err) => {
+      console.error(`[auth-relay] Codex flow ${flowId} error:`, err);
+      flow.phase = "failed";
+      flow.error = err instanceof Error ? err.message : String(err);
+    });
 
     return flow;
   }
@@ -223,106 +213,6 @@ class ProviderAuthRelay {
         resolve();
       });
     });
-  }
-
-  /**
-   * Runs the Claude CLI login flow inside a throwaway HOME so credentials are
-   * written per-flow. The CLI must never touch the shared host ~/.claude.json —
-   * in a multi-tenant deployment that file would hand every later user the
-   * first user's Claude credential.
-   */
-  private async runClaudeAuth(repo: TaskRepository, entry: ActiveFlowEntry): Promise<void> {
-    const { flow } = entry;
-    const isWindows = process.platform === "win32";
-    const command = isWindows ? "claude.exe" : "claude";
-
-    const tempDir = await fs.mkdtemp(join(tmpdir(), "claude_auth-"));
-    entry.tempDir = tempDir;
-
-    flow.phase = "waiting_for_user";
-    flow.message = "Starting Claude login. Complete sign-in in your browser.";
-
-    const proc = spawn(command, ["auth", "login", "--claudeai"], {
-      cwd: tempDir,
-      shell: isWindows,
-      env: {
-        PATH: process.env.PATH,
-        SystemRoot: process.env.SystemRoot,
-        TEMP: tempDir,
-        TMP: tempDir,
-        HOME: tempDir,
-        USERPROFILE: tempDir,
-        CLAUDE_CONFIG_DIR: join(tempDir, ".claude"),
-      },
-    });
-
-    entry.process = proc;
-
-    return new Promise((resolve) => {
-      proc.on("close", async (exitCode) => {
-        try {
-          if (exitCode === 0 && flow.phase !== "cancelled" && Date.now() < flow.expiresAt) {
-            const authJson = await this.readIsolatedClaudeCredential(tempDir);
-            if (authJson) {
-              await repo.saveAuthSession("claude", authJson, flow.userId, "subscription");
-              try {
-                await repo.updateUser(flow.userId, { defaultModel: "claude", defaultAuthMode: "subscription" });
-              } catch {
-                // Ignore if user record is not yet created
-              }
-              flow.phase = "succeeded";
-              flow.message = "Successfully authenticated with Claude Code!";
-            } else {
-              flow.phase = "failed";
-              flow.error = "Login succeeded but no credential file was created.";
-            }
-          } else if (flow.phase !== "cancelled") {
-            flow.phase = "failed";
-            flow.error = `Claude login exited with code ${exitCode}`;
-          }
-        } catch (err) {
-          flow.phase = "failed";
-          flow.error = err instanceof Error ? err.message : String(err);
-        } finally {
-          try {
-            await fs.rm(tempDir, { recursive: true, force: true });
-          } catch {
-            // Ignore cleanup failure
-          }
-          resolve();
-        }
-      });
-
-      proc.on("error", (err) => {
-        flow.phase = "failed";
-        flow.error = `Failed to spawn claude process: ${err.message}`;
-        fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-        resolve();
-      });
-    });
-  }
-
-  /**
-   * Reads the credential the isolated Claude CLI wrote into the flow's temp
-   * HOME. Only this directory is ever read — never the host machine's files.
-   */
-  private async readIsolatedClaudeCredential(tempDir: string): Promise<string | null> {
-    const candidates = [
-      join(tempDir, ".claude.json"),
-      join(tempDir, ".claude", ".credentials.json"),
-      join(tempDir, ".claude", "config.json"),
-    ];
-    for (const path of candidates) {
-      try {
-        const content = await fs.readFile(path, "utf8");
-        if (content.trim().length > 0) {
-          return content;
-        }
-      } catch {
-        // Try next candidate
-      }
-    }
-    return null;
   }
 
   /**

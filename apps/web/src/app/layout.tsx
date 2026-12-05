@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Cloud Worker | Cloud coding agents",
-  description: "Run Codex and Claude Code in isolated cloud sandboxes. Follow live output and review changes on GitHub.",
+  description: "Run Codex and Claude Agent in isolated cloud sandboxes. Follow live output and review changes on GitHub.",
   icons: {
     icon: [
       { url: "/cloud-worker-tab.svg", type: "image/svg+xml", sizes: "any" },

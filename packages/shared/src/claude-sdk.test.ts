@@ -215,10 +215,10 @@ describe("Claude Agent SDK runner protocol (@cloud-worker/shared)", () => {
     const usageEv = events.find((e) => e.type === "usage");
     expect(usageEv).toBeDefined();
     if (usageEv && usageEv.type === "usage") {
-      expect(usageEv.inputTokens).toBe(10000);
+      expect(usageEv.inputTokens).toBe(18000);
       expect(usageEv.outputTokens).toBe(1500);
       expect(usageEv.cachedInputTokens).toBe(8000);
-      expect(usageEv.totalTokens).toBe(11500);
+      expect(usageEv.totalTokens).toBe(19500);
       expect(usageEv.model).toBe("claude-3-7-sonnet-20250219");
     }
 
@@ -227,6 +227,27 @@ describe("Claude Agent SDK runner protocol (@cloud-worker/shared)", () => {
     if (msgEv && msgEv.type === "agent_message") {
       expect(msgEv.message).toBe("Task finished successfully.");
     }
+  });
+
+  it("uses per-model usage to include subagents and falls back to main-loop usage", () => {
+    const result = {
+      type: "result",
+      subtype: "success",
+      modelUsage: {
+        "claude-sonnet-5-5": { inputTokens: 100, outputTokens: 30, cacheReadInputTokens: 50 },
+        "claude-haiku-5-5": { inputTokens: 20, outputTokens: 10 },
+      },
+    };
+    expect(mapClaudeSdkEvent(result, "task-claude")[0]).toMatchObject({
+      type: "usage", inputTokens: 170, outputTokens: 40, totalTokens: 210,
+    });
+    expect(mapClaudeSdkEvent({
+      ...result,
+      modelUsage: {},
+      usage: { input_tokens: 125, output_tokens: 40, cache_read_input_tokens: 50, cache_creation_input_tokens: null },
+    }, "task-claude")[0]).toMatchObject({
+      type: "usage", inputTokens: 175, outputTokens: 40, totalTokens: 215,
+    });
   });
 
   it("summarizes usage correctly from snake_case and camelCase forms", () => {
@@ -239,10 +260,10 @@ describe("Claude Agent SDK runner protocol (@cloud-worker/shared)", () => {
       },
       0.005,
     );
-    expect(snake.inputTokens).toBe(500);
+    expect(snake.inputTokens).toBe(750);
     expect(snake.outputTokens).toBe(100);
     expect(snake.cachedInputTokens).toBe(250);
-    expect(snake.totalTokens).toBe(600);
+    expect(snake.totalTokens).toBe(850);
     expect(snake.estimatedCostUsd).toBe(0.005);
 
     const camel = summarizeClaudeUsage(
@@ -254,9 +275,9 @@ describe("Claude Agent SDK runner protocol (@cloud-worker/shared)", () => {
       },
       0.008,
     );
-    expect(camel.inputTokens).toBe(800);
+    expect(camel.inputTokens).toBe(1200);
     expect(camel.outputTokens).toBe(200);
     expect(camel.cachedInputTokens).toBe(400);
-    expect(camel.totalTokens).toBe(1000);
+    expect(camel.totalTokens).toBe(1400);
   });
 });

@@ -19,7 +19,7 @@ import {
   summarizeCodexUsage,
   parseClaudeRunnerLine,
   mapClaudeSdkEvent,
-  summarizeClaudeUsage,
+  summarizeClaudeResultUsage,
 } from "@cloud-worker/shared";
 import {
   ensureCodexSdkRunner,
@@ -29,6 +29,7 @@ import {
 import {
   ensureClaudeSdkRunner,
   CLAUDE_RUNNER_SCRIPT,
+  CLAUDE_SDK_VERSION,
   CLAUDE_SESSION_FILE,
 } from "./claude-runner-setup";
 
@@ -83,7 +84,10 @@ export class AgentSession {
     // 4. Safely store prompt in /tmp to avoid polluting /workspace git status
     const promptId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const promptFilePath = `/tmp/.agent-prompt-${promptId}.txt`;
-    const promptWithGuideline = `${prompt.trim()}\n\n---\nWorkflow note: When your changes are complete, please write a single-line conventional commit message summarizing the changes (e.g. "feat(auth): add token refresh support") into /tmp/.pr_title`;
+    const projectInstructions = provider === "claude"
+      ? "Read and follow the repository's CLAUDE.md and AGENTS.md if present. "
+      : "";
+    const promptWithGuideline = `${prompt.trim()}\n\n---\nWorkflow note: ${projectInstructions}When your changes are complete, please write a single-line conventional commit message summarizing the changes (e.g. "feat(auth): add token refresh support") into /tmp/.pr_title`;
     await this.sandbox.writeFile(promptFilePath, promptWithGuideline);
 
     let execResult: { exitCode: number | null; stdout: string; stderr: string };
@@ -161,7 +165,7 @@ export class AgentSession {
         if (claudeResultLine?.code === 2) {
           console.warn("[agent-session] Claude Agent SDK runner unavailable, falling back to raw CLI execution");
           await this.ensureCli(provider);
-          const cli = this.buildRunCommand(provider, promptFilePath, false);
+          const cli = this.buildRunCommand(provider, promptFilePath, isContinue);
           res = await this.sandbox.exec(cli.command, {
             cwd,
             env: cli.env,
@@ -174,12 +178,12 @@ export class AgentSession {
         }
 
         execResult = {
-          exitCode: res.exitCode,
+          exitCode: res.exitCode === 0 && !cliFallbackUsed ? claudeResultLine?.code ?? 1 : res.exitCode,
           stdout: res.stdout,
           stderr:
-            !cliFallbackUsed && claudeResultLine?.error
-              ? `${res.stderr}\n[claude-sdk] ${claudeResultLine.error}`.trim()
-              : res.stderr,
+            cliFallbackUsed || (claudeResultLine && !claudeResultLine.error)
+              ? res.stderr
+              : `${res.stderr}\n[claude-sdk] ${claudeResultLine?.error ?? "Runner did not report a result."}`.trim(),
         };
       } else {
         // 5c. Raw CLI execution with stdout parsing (codex or claude fallback)
@@ -232,7 +236,9 @@ export class AgentSession {
       }
 
       // Always capture refreshed auth credentials even if run failed or timed out
-      refreshedAuthJson = await this.captureRefreshedAuth(provider);
+      if (this.config.provider !== "claude" && this.config.authJson && !this.config.apiKey) {
+        refreshedAuthJson = await this.captureRefreshedAuth();
+      }
     }
 
     // 7. Capture complete git diff (including commits made by the agent)
@@ -242,14 +248,11 @@ export class AgentSession {
     if (codexResultLine && codexResultLine.usage) {
       sdkUsage = summarizeCodexUsage(codexResultLine.usage);
     } else if (claudeResultLine) {
-      if (claudeResultLine.modelUsage && Object.keys(claudeResultLine.modelUsage).length > 0) {
-        const primary = Object.values(claudeResultLine.modelUsage)[0];
-        if (primary) {
-          sdkUsage = summarizeClaudeUsage(primary, claudeResultLine.totalCostUsd);
-        }
-      } else if (claudeResultLine.usage) {
-        sdkUsage = summarizeClaudeUsage(claudeResultLine.usage, claudeResultLine.totalCostUsd);
-      }
+      sdkUsage = summarizeClaudeResultUsage(
+        claudeResultLine.usage,
+        claudeResultLine.modelUsage,
+        claudeResultLine.totalCostUsd,
+      );
     }
 
     const finalMessage = codexResultLine?.final || claudeResultLine?.final;
@@ -412,7 +415,7 @@ export class AgentSession {
       CODEX_HOME: "/home/user/.codex",
     };
 
-    if (this.config.apiKey) {
+    if (this.config.provider !== "claude" && this.config.apiKey) {
       env.OPENAI_API_KEY = this.config.apiKey;
     }
     if (this.config.model && this.config.model !== "codex") {
@@ -447,30 +450,26 @@ export class AgentSession {
       CW_SESSION_FILE: CLAUDE_SESSION_FILE,
       CW_CONTINUE: isContinue ? "1" : "0",
       CW_CWD: this.config.cwd ?? "/workspace",
-      HOME: "/home/user",
+      CW_SDK_VERSION: CLAUDE_SDK_VERSION,
+      ...this.buildClaudeEnvironment(),
     };
 
-    if (this.config.apiKey) {
-      env.ANTHROPIC_API_KEY = this.config.apiKey;
-    }
+    return {
+      command: `node "${CLAUDE_RUNNER_SCRIPT}"`,
+      env,
+    };
+  }
 
-    if (this.config.anthropicBaseUrl || process.env.ANTHROPIC_BASE_URL) {
-      env.ANTHROPIC_BASE_URL = this.config.anthropicBaseUrl || process.env.ANTHROPIC_BASE_URL!;
-    }
-
-    if (this.config.anthropicAuthToken) {
-      env.ANTHROPIC_AUTH_TOKEN = this.config.anthropicAuthToken;
-      if (!env.ANTHROPIC_API_KEY) {
-        env.ANTHROPIC_API_KEY = "";
-      }
-    }
-
-    if (this.config.authJson) {
-      const trimmed = this.config.authJson.trim();
-      if (!trimmed.startsWith("{")) {
-        env.CLAUDE_CODE_OAUTH_TOKEN = trimmed.replace(/^CLAUDE_CODE_OAUTH_TOKEN\s*=\s*/i, "").trim();
-      }
-    }
+  private buildClaudeEnvironment(): Record<string, string> {
+    if (this.config.provider !== "claude") throw new Error("Claude proxy connection required.");
+    const env: Record<string, string> = {
+      HOME: "/home/user",
+      ANTHROPIC_BASE_URL: this.config.claudeProxy.baseUrl,
+      ANTHROPIC_AUTH_TOKEN: this.config.claudeProxy.token,
+      ANTHROPIC_API_KEY: "",
+      CLAUDE_CODE_OAUTH_TOKEN: "",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    };
 
     if (this.config.model && this.config.model !== "claude" && this.config.model !== "codex") {
       env.CW_MODEL = this.config.model;
@@ -489,14 +488,11 @@ export class AgentSession {
       env.GH_TOKEN = this.config.githubToken;
     }
 
-    return {
-      command: `node "${CLAUDE_RUNNER_SCRIPT}"`,
-      env,
-    };
+    return env;
   }
 
   private async injectAuth(provider: AgentProvider): Promise<void> {
-    if (provider === "codex") {
+    if (this.config.provider !== "claude" && provider === "codex") {
       if (this.config.authJson) {
         const trimmed = this.config.authJson.trim();
         const content = trimmed.startsWith("{")
@@ -513,30 +509,6 @@ export class AgentSession {
           await this.sandbox.exec("mkdir -p /root/.codex");
           await this.sandbox.writeFile("/root/.codex/auth.json", content);
           await this.sandbox.exec("chmod 600 /root/.codex/auth.json");
-        } catch {
-          // Ignore if running as non-root user
-        }
-      }
-    } else if (provider === "claude") {
-      if (this.config.authJson) {
-        const trimmed = this.config.authJson.trim();
-        let content: string;
-        if (trimmed.startsWith("{")) {
-          content = trimmed;
-        } else {
-          // If an official setup token (e.g. sk-ant-oat01-...) is provided, construct valid claude config
-          const token = trimmed.replace(/^CLAUDE_CODE_OAUTH_TOKEN\s*=\s*/i, "").trim();
-          content = JSON.stringify({ oauthToken: token }, null, 2);
-        }
-
-        // Inject to /home/user/.claude.json (primary for non-root E2B microVM environment)
-        await this.sandbox.writeFile("/home/user/.claude.json", content);
-        await this.sandbox.exec("chmod 600 /home/user/.claude.json");
-
-        // Also inject to /root/.claude.json if writable
-        try {
-          await this.sandbox.writeFile("/root/.claude.json", content);
-          await this.sandbox.exec("chmod 600 /root/.claude.json");
         } catch {
           // Ignore if running as non-root user
         }
@@ -596,33 +568,8 @@ export class AgentSession {
       env.CODEX_HOME = "/home/user/.codex";
     }
 
-    if (this.config.apiKey) {
-      if (provider === "codex") {
-        env.OPENAI_API_KEY = this.config.apiKey;
-      } else {
-        env.ANTHROPIC_API_KEY = this.config.apiKey;
-      }
-    }
-
-    // Inject Claude Code OAuth token into environment if provided as single-line token
-    if (provider === "claude") {
-      if (this.config.authJson) {
-        const trimmed = this.config.authJson.trim();
-        if (!trimmed.startsWith("{")) {
-          env.CLAUDE_CODE_OAUTH_TOKEN = trimmed.replace(/^CLAUDE_CODE_OAUTH_TOKEN\s*=\s*/i, "").trim();
-        }
-      }
-
-      if (this.config.anthropicBaseUrl || process.env.ANTHROPIC_BASE_URL) {
-        env.ANTHROPIC_BASE_URL = this.config.anthropicBaseUrl || process.env.ANTHROPIC_BASE_URL!;
-      }
-
-      if (this.config.anthropicAuthToken) {
-        env.ANTHROPIC_AUTH_TOKEN = this.config.anthropicAuthToken;
-        if (!env.ANTHROPIC_API_KEY) {
-          env.ANTHROPIC_API_KEY = "";
-        }
-      }
+    if (this.config.provider !== "claude" && provider === "codex" && this.config.apiKey) {
+      env.OPENAI_API_KEY = this.config.apiKey;
     }
 
     if (this.config.githubToken) {
@@ -648,22 +595,19 @@ export class AgentSession {
         env,
       };
     } else {
-      // Headless claude code execution skipping interactive permission prompts
-      const flags: string[] = ["--dangerously-skip-permissions"];
+      Object.assign(env, this.buildClaudeEnvironment());
+      const flags = [
+        "--dangerously-skip-permissions",
+        "--setting-sources ''",
+        "--strict-mcp-config",
+        `--settings '{"disableAllHooks":true}'`,
+      ];
+      if (env.CW_MODEL) flags.push('--model "$CW_MODEL"');
+      if (env.CW_EFFORT) flags.push('--effort "$CW_EFFORT"');
 
-      if (this.config.model && this.config.model !== "claude" && this.config.model !== "codex") {
-        flags.push(`--model "${this.config.model}"`);
-      }
-
-      if (this.config.reasoningEffort && this.config.reasoningEffort !== "none") {
-        const budgetMap = { low: 2048, medium: 8192, high: 32000 };
-        const budget = budgetMap[this.config.reasoningEffort as "low" | "medium" | "high"] || 8192;
-        env.MAX_THINKING_TOKENS = String(budget);
-      }
-
-      const continueFlag = isContinue ? "-c " : "";
+      if (isContinue) flags.push("--continue");
       return {
-        command: `claude ${continueFlag}-p "$(cat "${promptFilePath}")" ${flags.join(" ")}`,
+        command: `claude --print ${flags.join(" ")} < "${promptFilePath}"`,
         env,
       };
     }
@@ -700,12 +644,8 @@ export class AgentSession {
     return (await this.sandbox.gitDiff()).trim();
   }
 
-  private async captureRefreshedAuth(provider: AgentProvider): Promise<string | undefined> {
-    const candidatePaths =
-      provider === "codex"
-        ? ["/home/user/.codex/auth.json", "/root/.codex/auth.json"]
-        : ["/home/user/.claude.json", "/root/.claude.json"];
-
+  private async captureRefreshedAuth(): Promise<string | undefined> {
+    const candidatePaths = ["/home/user/.codex/auth.json", "/root/.codex/auth.json"];
     for (const authPath of candidatePaths) {
       try {
         const content = await this.sandbox.readFile(authPath);

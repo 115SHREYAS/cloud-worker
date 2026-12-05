@@ -3,6 +3,7 @@ import type { TaskRepository } from "../db/repository";
 import type { TaskQueue } from "../queue/task-queue";
 import { canWriteRepository, type GitHubTokenManager } from "./token-manager";
 import type { GitHubInstallation } from "@cloud-worker/shared";
+import { ClaudeApiKeySchema, DEFAULT_CLAUDE_MODEL, resolveClaudeModel } from "@cloud-worker/shared";
 
 export interface HandleWebhookOptions {
   event: string;
@@ -161,7 +162,7 @@ export async function handleGitHubWebhook(
         return { handled: true, action: "issue_comment.unauthorized" };
       }
 
-      // Extract model override if provided in comment: e.g. --model=codex or --model=claude-3-5-sonnet-20241022
+      // Extract the model override if provided in the comment.
       let model = "codex";
       let cleanPrompt = prompt;
       const modelFlag = prompt.match(/--model=([a-zA-Z0-9.-]+)/i);
@@ -174,17 +175,15 @@ export async function handleGitHubWebhook(
         } else {
           // Pick the harness the commenter personally connected; never probe shared
           // "default" accounts or operator env keys
-          const hasClaude = await repository.hasAuthSession("claude", commenterUser.id);
+          const claude = await repository.getAuthSessionRecord("claude", commenterUser.id);
           const hasCodex = await repository.hasAuthSession("codex", commenterUser.id);
-          if (hasClaude && !hasCodex) {
-            model = "claude-3-5-sonnet-20241022";
+          if (claude?.authMode === "api_key" && ClaudeApiKeySchema.safeParse(claude.authJson).success && !hasCodex) {
+            model = DEFAULT_CLAUDE_MODEL;
           }
         }
       }
 
-      if (model === "claude-3-7-sonnet-20250219") {
-        model = "claude-3-5-sonnet-20241022";
-      }
+      model = resolveClaudeModel(model);
 
       const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const workingBranch = `agent/patch-${taskId}`;

@@ -2,13 +2,19 @@ import { canWriteRepository } from "../github/token-manager.ts";
 import type { TaskRepository, TaskRecord } from "../db/repository.ts";
 import type { EventBus } from "../events/event-bus.ts";
 import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName } from "@cloud-worker/shared";
-import { SandboxManager, AgentSession, initWorkspace, type AgentProvider } from "@cloud-worker/sandbox";
+import { ClaudeApiKeySchema, resolveClaudeModel } from "@cloud-worker/shared";
+import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, type AgentAuthentication, type AgentProvider } from "@cloud-worker/sandbox";
+import type { ClaudeInferenceProxy } from "../auth/claude-inference-proxy.ts";
 import {
   createPullRequest,
   formatPullRequestBody,
   generatePullRequestMetadata,
   type GitHubTokenManager,
 } from "../github/index.ts";
+
+type TaskCredentials =
+  | { provider: "codex"; authJson?: string; apiKey?: string }
+  | { provider: "claude"; apiKey: string };
 
 function estimateTokenUsage(stdout: string, stderr: string, prompt: string): TokenUsage {
   const combined = `${stdout}\n${stderr}`;
@@ -321,6 +327,7 @@ export class TaskWorker {
     private readonly tokenManager?: GitHubTokenManager,
     maxTaskDurationMs = 900_000,
     e2bApiKey?: string,
+    private readonly claudeProxy?: ClaudeInferenceProxy,
   ) {
     this.maxTaskDurationMs = maxTaskDurationMs;
     this.e2bApiKey = e2bApiKey;
@@ -475,11 +482,11 @@ export class TaskWorker {
 
       // 2. Determine agent provider and credentials
       const provider = this.resolveProvider(task.model);
-      const { authJson, apiKey } = await this.resolveCredentials(provider, task.userId);
-      if (!authJson && !apiKey) {
-        const errorMsg =
-          `No valid authentication credentials found for ${provider === "codex" ? "OpenAI Codex" : "Claude Code"}. ` +
-          `Please connect your ChatGPT or Claude subscription in settings or configure an API key.`;
+      const credentials = await this.resolveCredentials(provider, task.userId);
+      if (!credentials) {
+        const errorMsg = provider === "claude"
+          ? "Claude requires a Claude Console API key. Add it in Settings."
+          : "Please connect your ChatGPT account or add an OpenAI API key in Settings.";
         await this.repo.updateTask(taskId, {
           status: "failed",
           error: errorMsg,
@@ -494,13 +501,19 @@ export class TaskWorker {
         });
         return;
       }
+      const authentication = credentials.provider === "claude"
+        ? { ...credentials, proxy: this.requireClaudeProxy() }
+        : credentials;
 
       // 3. Provision isolated microVM
       const e2bApiKey = this.e2bApiKey || process.env.E2B_API_KEY;
-      sandbox = await SandboxManager.create({
+      const taskSandbox = await SandboxManager.create({
         apiKey: e2bApiKey,
+        template: provider === "claude" ? CLAUDE_SANDBOX_TEMPLATE : undefined,
+        allowPublicTraffic: provider === "claude" ? false : undefined,
         timeoutMs: this.maxTaskDurationMs,
       });
+      sandbox = taskSandbox;
 
       this.activeSandboxes.set(taskId, sandbox);
       await this.repo.updateTask(taskId, { sandboxId: sandbox.sandboxId });
@@ -598,13 +611,10 @@ export class TaskWorker {
           await this.emitAndLog(event);
         });
 
-        const session = AgentSession.create(sandbox, {
-          provider,
-          model: task.model,
+        const runAgent = (agentAuth: AgentAuthentication) => AgentSession.create(taskSandbox, {
+          ...agentAuth,
+          model: provider === "claude" ? resolveClaudeModel(task.model) : task.model,
           reasoningEffort: task.reasoningEffort,
-          authJson,
-          apiKey,
-          anthropicBaseUrl: process.env.ANTHROPIC_BASE_URL,
           workingBranch: task.workingBranch,
           baseBranch: task.repo.branch,
           signal: controller.signal,
@@ -633,9 +643,13 @@ export class TaskWorker {
             });
             await stdoutParser.feed(data).catch(() => {});
           },
-        });
+        }).run(currentPrompt, { isContinue: turn > 1 });
 
-        const result = await session.run(currentPrompt, { isContinue: turn > 1 });
+        const result = authentication.provider === "claude"
+          ? await authentication.proxy.withTurn(authentication.apiKey, remainingSessionMs, controller.signal, (connection) =>
+              runAgent({ provider: "claude", claudeProxy: connection }),
+            )
+          : await runAgent(authentication);
         await stdoutParser.end().catch(() => {});
         if (result.finalMessage) {
           lastFinalMessage = result.finalMessage;
@@ -643,25 +657,19 @@ export class TaskWorker {
 
         // 7. Persist refreshed subscription tokens under the task owner. Credentials
         // can only come from the owner's own record, so attribution is always safe.
-        if (result.refreshedAuthJson && task.userId) {
+        if (result.refreshedAuthJson && task.userId && credentials.provider === "codex") {
           await this.repo.saveAuthSession(
             provider,
             result.refreshedAuthJson,
             task.userId,
-            apiKey ? "api_key" : "subscription",
+            "subscription",
           );
           console.log(`[task-worker] Updated refreshed auth session for ${provider}`);
         }
 
         // Accumulate token usage. In-VM SDK runs (Codex and Claude) report real counts per turn;
         // CLI fallback runs keep the stdout-based estimate.
-        const turnUsage: TokenUsage = result.sdkUsage
-          ? {
-              inputTokens: result.sdkUsage.inputTokens,
-              outputTokens: result.sdkUsage.outputTokens,
-              totalTokens: result.sdkUsage.totalTokens,
-            }
-          : estimateTokenUsage(result.stdout, result.stderr, currentPrompt);
+        const turnUsage: TokenUsage = result.sdkUsage ?? estimateTokenUsage(result.stdout, result.stderr, currentPrompt);
         totalInputTokens += turnUsage.inputTokens;
         totalOutputTokens += turnUsage.outputTokens;
         totalCostUsd = Math.round((totalCostUsd + (turnUsage.estimatedCostUsd ?? 0)) * 10000) / 10000;
@@ -1046,27 +1054,38 @@ export class TaskWorker {
     return "codex";
   }
 
+  private requireClaudeProxy(): ClaudeInferenceProxy {
+    if (!this.claudeProxy) {
+      throw new Error("Claude requires an HTTPS control-plane URL reachable from E2B. Configure CLAUDE_PROXY_URL or an HTTPS APP_URL.");
+    }
+    return this.claudeProxy;
+  }
+
   private async resolveCredentials(
     provider: AgentProvider,
     userId?: string,
-  ): Promise<{ authJson?: string; apiKey?: string }> {
+  ): Promise<TaskCredentials | null> {
     // Only the task owner's own connected credentials may run a task. There is
     // deliberately no fallback to a shared "default" account, server environment
     // keys, or host credential files — borrowing those would spend the operator's
     // subscription on other users' tasks.
     if (!userId) {
-      return {};
+      return null;
     }
 
     const userRecord = await this.repo.getAuthSessionRecord(provider, userId);
-    if (!userRecord) {
-      return {};
+    if (!userRecord?.authJson.trim()) {
+      return null;
     }
 
-    if (userRecord.authMode === "api_key") {
-      return { apiKey: userRecord.authJson };
+    if (provider === "claude") {
+      const apiKey = ClaudeApiKeySchema.safeParse(userRecord.authJson);
+      return userRecord.authMode === "api_key" && apiKey.success ? { provider, apiKey: apiKey.data } : null;
     }
-    return { authJson: userRecord.authJson };
+    if (userRecord.authMode === "api_key") {
+      return { provider, apiKey: userRecord.authJson };
+    }
+    return { provider, authJson: userRecord.authJson };
   }
 
   private async repositoryToken(task: TaskRecord, installationId: number): Promise<string> {

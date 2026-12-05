@@ -44,7 +44,7 @@ export async function initWorkspace(
   sandbox: SandboxManager,
 ): Promise<WorkspaceInitResult> {
   // 1. Ensure /workspace exists
-  await sandbox.makeDir("/workspace");
+  await sandbox.prepareWorkspace();
 
   // 2. Configure Git globals for the agent inside the VM
   await sandbox.exec('git config --global user.name "Cloud Worker Agent"');

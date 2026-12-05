@@ -49,39 +49,24 @@ const PROVIDER_META: Record<
   {
     name: string;
     tagline: string;
-    subscriptionLabel: string;
-    signInLabel: string;
-    keyLabel: string;
     keyPlaceholder: string;
     keyUrl: string;
     keyHint: string;
-    manualLabel: string;
-    manualPlaceholder: string;
   }
 > = {
   codex: {
     name: "OpenAI Codex",
     tagline: "Runs the Codex CLI harness in your microVM sandbox.",
-    subscriptionLabel: "ChatGPT subscription",
-    signInLabel: "Sign in with ChatGPT",
-    keyLabel: "OpenAI API key",
     keyPlaceholder: "sk-proj-...",
     keyUrl: "https://platform.openai.com/api-keys",
     keyHint: "Metered per-token usage from the OpenAI Platform instead of your plan quota.",
-    manualLabel: "Session JSON (~/.codex/auth.json)",
-    manualPlaceholder: "Paste ~/.codex/auth.json content...",
   },
   claude: {
-    name: "Claude Code",
-    tagline: "Runs the Claude Code CLI harness in your microVM sandbox.",
-    subscriptionLabel: "Claude subscription",
-    signInLabel: "Sign in with Claude",
-    keyLabel: "Anthropic API key",
+    name: "Claude Agent",
+    tagline: "Runs the Claude Agent SDK in your microVM sandbox.",
     keyPlaceholder: "sk-ant-api03-...",
-    keyUrl: "https://console.anthropic.com/settings/keys",
-    keyHint: "Metered per-token usage from the Anthropic Console instead of your plan quota.",
-    manualLabel: "Setup token or ~/.claude.json",
-    manualPlaceholder: "Paste sk-ant-oat01-... or ~/.claude.json content...",
+    keyUrl: "https://platform.claude.com/settings/keys",
+    keyHint: "Usage is billed to your Claude Console account.",
   },
 };
 
@@ -199,11 +184,11 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     setManualCred("");
   };
 
-  const handleStartSignIn = async (prov: Provider) => {
+  const handleStartSignIn = async () => {
     setErrorMsg(null);
     setIsBusy(true);
     try {
-      const { flow } = await startProviderLoginFlow(prov);
+      const { flow } = await startProviderLoginFlow("codex");
       setActiveFlow(flow);
       if (flow.authorizationUrl && typeof window !== "undefined") {
         window.open(flow.authorizationUrl, "_blank", "noopener,noreferrer");
@@ -225,22 +210,13 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     setActiveFlow(null);
   };
 
-  const saveCredential = async (prov: Provider, authMode: "subscription" | "api_key", credential: string) => {
-    try {
-      await saveUserCredentials({ provider: prov, authMode, credential });
-    } catch {
-      if (authMode !== "subscription") throw new Error("Failed to save credentials");
-      await saveAuthSession(prov, credential);
-    }
-  };
-
   const handleSaveApiKey = async (prov: Provider) => {
     const trimmed = apiKey.trim();
     if (!trimmed) return;
     setErrorMsg(null);
     setIsBusy(true);
     try {
-      await saveCredential(prov, "api_key", trimmed);
+      await saveUserCredentials({ provider: prov, authMode: "api_key", credential: trimmed });
       setSuccessMsg(`Connected ${PROVIDER_META[prov].name} via API key.`);
       setConnectingProvider(null);
       setApiKey("");
@@ -252,14 +228,18 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     }
   };
 
-  const handleSaveManual = async (prov: Provider) => {
+  const handleSaveManual = async () => {
     const trimmed = manualCred.trim();
     if (!trimmed) return;
     setErrorMsg(null);
     setIsBusy(true);
     try {
-      await saveCredential(prov, "subscription", trimmed);
-      setSuccessMsg(`Connected ${PROVIDER_META[prov].name} via pasted credentials.`);
+      try {
+        await saveUserCredentials({ provider: "codex", authMode: "subscription", credential: trimmed });
+      } catch {
+        await saveAuthSession("codex", trimmed);
+      }
+      setSuccessMsg("Connected OpenAI Codex via pasted credentials.");
       setConnectingProvider(null);
       setManualCred("");
       await refreshStatus();
@@ -325,6 +305,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
         </div>
 
         {/* Method 1: subscription browser sign-in */}
+        {prov === "codex" && (
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 space-y-2.5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
@@ -332,7 +313,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
                 <Globe className="w-3 h-3" />
               </span>
               <div className="min-w-0">
-                <p className="text-xs font-medium text-zinc-200">{meta.subscriptionLabel}</p>
+                <p className="text-xs font-medium text-zinc-200">ChatGPT subscription</p>
                 <p className="text-[11px] text-zinc-400 leading-relaxed mt-0.5">
                   Authorize in your browser. Tasks run on your plan&apos;s monthly quota.
                 </p>
@@ -343,7 +324,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
           {!activeFlow ? (
             <button
               type="button"
-              onClick={() => handleStartSignIn(prov)}
+              onClick={handleStartSignIn}
               disabled={isBusy}
               className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-900 text-xs font-semibold cursor-pointer transition-colors shadow-xs disabled:opacity-50"
             >
@@ -355,7 +336,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
               ) : (
                 <>
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>{meta.signInLabel}</span>
+                  <span>Sign in with ChatGPT</span>
                 </>
               )}
             </button>
@@ -414,6 +395,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
             </div>
           ) : null}
         </div>
+        )}
 
         {/* Method 3: API key */}
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 space-y-2.5">
@@ -456,6 +438,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
         </div>
 
         {/* Method 4: manual paste fallback */}
+        {prov === "codex" && (
         <div className="pt-1 border-t border-zinc-800/60">
           <button
             type="button"
@@ -468,18 +451,18 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
 
           {showManualPaste && (
             <div className="mt-3 space-y-2.5">
-              <label className="block text-xs font-medium text-zinc-300">{meta.manualLabel}</label>
+              <label className="block text-xs font-medium text-zinc-300">Session JSON (~/.codex/auth.json)</label>
               <textarea
                 rows={3}
                 value={manualCred}
                 onChange={(e) => setManualCred(e.target.value)}
-                placeholder={meta.manualPlaceholder}
+                placeholder="Paste ~/.codex/auth.json content..."
                 className="w-full px-3 py-2 text-xs font-mono bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-200 placeholder-zinc-500 focus:outline-hidden focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors resize-none leading-relaxed"
               />
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => handleSaveManual(prov)}
+                  onClick={handleSaveManual}
                   disabled={isBusy || !manualCred.trim()}
                   className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50"
                 >
@@ -489,6 +472,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
             </div>
           )}
         </div>
+        )}
       </div>
     );
   };

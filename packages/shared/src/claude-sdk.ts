@@ -18,8 +18,8 @@ import type { AgentToolName } from "./tools";
 export const ClaudeSdkUsageSchema = z.object({
   input_tokens: z.number().nonnegative(),
   output_tokens: z.number().nonnegative(),
-  cache_creation_input_tokens: z.number().nonnegative().optional(),
-  cache_read_input_tokens: z.number().nonnegative().optional(),
+  cache_creation_input_tokens: z.number().nonnegative().nullish(),
+  cache_read_input_tokens: z.number().nonnegative().nullish(),
 });
 
 export type ClaudeSdkUsage = z.infer<typeof ClaudeSdkUsageSchema>;
@@ -182,10 +182,10 @@ export function summarizeClaudeUsage(
   costUsd?: number,
 ): ClaudeSdkUsageSummary {
   if ("input_tokens" in usage) {
-    const inputTokens = usage.input_tokens;
     const outputTokens = usage.output_tokens;
     const cachedInputTokens =
       (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+    const inputTokens = usage.input_tokens + cachedInputTokens;
     return {
       inputTokens,
       cachedInputTokens,
@@ -195,10 +195,10 @@ export function summarizeClaudeUsage(
     };
   }
 
-  const inputTokens = usage.inputTokens;
   const outputTokens = usage.outputTokens;
   const cachedInputTokens =
     (usage.cacheReadInputTokens ?? 0) + (usage.cacheCreationInputTokens ?? 0);
+  const inputTokens = usage.inputTokens + cachedInputTokens;
   return {
     inputTokens,
     cachedInputTokens,
@@ -206,6 +206,25 @@ export function summarizeClaudeUsage(
     totalTokens: inputTokens + outputTokens,
     estimatedCostUsd: costUsd,
   };
+}
+
+export function summarizeClaudeResultUsage(
+  usage: ClaudeSdkUsage | null | undefined,
+  modelUsage: Record<string, ClaudeSdkModelUsage> | undefined,
+  costUsd?: number,
+): ClaudeSdkUsageSummary | undefined {
+  const models = Object.values(modelUsage ?? {});
+  if (!models.length) return usage ? summarizeClaudeUsage(usage, costUsd) : undefined;
+
+  const total = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  for (const model of models) {
+    const summary = summarizeClaudeUsage(model);
+    total.inputTokens += summary.inputTokens;
+    total.cachedInputTokens += summary.cachedInputTokens ?? 0;
+    total.outputTokens += summary.outputTokens;
+    total.totalTokens += summary.totalTokens;
+  }
+  return { ...total, estimatedCostUsd: costUsd };
 }
 
 /**
@@ -386,24 +405,12 @@ export function mapClaudeSdkEvent(
 
     const events: StreamEvent[] = [];
 
-    // Prioritize modelUsage if available, else usage
-    let summary: ClaudeSdkUsageSummary | null = null;
-    let modelName: string | undefined;
-
-    if (result.data.modelUsage) {
-      const entries = Object.entries(result.data.modelUsage);
-      if (entries.length > 0) {
-        modelName = entries[0]?.[0];
-        const primary = entries[0]?.[1];
-        if (primary) {
-          summary = summarizeClaudeUsage(primary, result.data.total_cost_usd);
-        }
-      }
-    }
-
-    if (!summary && result.data.usage) {
-      summary = summarizeClaudeUsage(result.data.usage, result.data.total_cost_usd);
-    }
+    const summary = summarizeClaudeResultUsage(
+      result.data.usage,
+      result.data.modelUsage,
+      result.data.total_cost_usd,
+    );
+    const models = Object.keys(result.data.modelUsage ?? {});
 
     if (summary) {
       events.push({
@@ -413,7 +420,7 @@ export function mapClaudeSdkEvent(
         cachedInputTokens: summary.cachedInputTokens,
         outputTokens: summary.outputTokens,
         totalTokens: summary.totalTokens,
-        model: modelName,
+        model: models.length === 1 ? models[0] : undefined,
         timestamp,
       });
     }

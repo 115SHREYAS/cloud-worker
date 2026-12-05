@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   CreateTaskInputSchema,
+  ClaudeApiKeySchema,
   SaveCredentialsInputSchema,
   UpdateOnboardingInputSchema,
   AVAILABLE_MODELS,
@@ -28,6 +29,7 @@ import {
 } from "./security/session.ts";
 import { randomBytes } from "crypto";
 import { providerAuthRelay } from "./auth/provider-auth-relay.ts";
+import { CLAUDE_PROXY_PATH, type ClaudeInferenceProxy } from "./auth/claude-inference-proxy.ts";
 import type { TaskWorker } from "./queue/task-worker.ts";
 
 export interface ServerOptions {
@@ -36,6 +38,7 @@ export interface ServerOptions {
   eventBus: EventBus;
   queue: TaskQueue;
   worker?: TaskWorker;
+  claudeProxy?: ClaudeInferenceProxy;
   tokenManager?: GitHubTokenManager;
   taskLimiter?: RateLimiter;
   webhookLimiter?: RateLimiter;
@@ -128,10 +131,14 @@ export function createServer(options: ServerOptions) {
   const loginLimiter = new RateLimiter({ windowMs: 15 * 60_000, maxRequests: 5 });
   const server = Bun.serve({
     port,
-    async fetch(req: Request): Promise<Response> {
+    async fetch(req: Request, server): Promise<Response> {
       const url = new URL(req.url);
       const path = url.pathname;
       const method = req.method.toUpperCase();
+      if (options.claudeProxy && path.startsWith(`${CLAUDE_PROXY_PATH}/`)) {
+        server.timeout(req, 0);
+        return options.claudeProxy.forward(req, url);
+      }
       const CORS_HEADERS = buildCorsHeaders(req.headers.get("origin"));
 
       // Handle CORS preflight
@@ -672,7 +679,9 @@ export function createServer(options: ServerOptions) {
           if (!user) {
             return Response.json({ error: "User not found" }, { status: 404, headers: CORS_HEADERS });
           }
-          const configuredProviders = await repo.listAuthSessions(user.id);
+          const configuredProviders = (await repo.listAuthSessions(user.id)).filter(
+            ({ provider, authMode }) => provider !== "claude" || authMode === "api_key",
+          );
           const userInstalls = await repo.listUserInstallations(user.id);
 
           return Response.json(
@@ -726,8 +735,11 @@ export function createServer(options: ServerOptions) {
             return Response.json({ error: "Invalid JSON body" }, { status: 400, headers: CORS_HEADERS });
           }
 
-          if (body.provider !== "codex" && body.provider !== "claude") {
-            return Response.json({ error: "Provider must be 'codex' or 'claude'" }, { status: 400, headers: CORS_HEADERS });
+          if (body.provider !== "codex") {
+            const error = body.provider === "claude"
+              ? "Claude requires a Claude Console API key. Add it in Settings."
+              : "Provider must be 'codex'";
+            return Response.json({ error }, { status: 400, headers: CORS_HEADERS });
           }
 
           if (!loginLimiter.check(session.sub).allowed) {
@@ -735,7 +747,7 @@ export function createServer(options: ServerOptions) {
           }
 
           try {
-            const flow = await providerAuthRelay.startLoginFlow(repo, body.provider as AgentProvider, session.sub);
+            const flow = await providerAuthRelay.startLoginFlow(repo, session.sub);
             return Response.json({ flow }, { headers: CORS_HEADERS });
           } catch (err) {
             console.error("[auth] Could not start provider login", err);
@@ -812,9 +824,9 @@ export function createServer(options: ServerOptions) {
             return Response.json({ error: "Invalid JSON body" }, { status: 400, headers: CORS_HEADERS });
           }
 
-          if (body.provider !== "codex" && body.provider !== "claude") {
+          if (body.provider !== "codex") {
             return Response.json(
-              { error: "Provider must be either 'codex' or 'claude'" },
+              { error: body.provider === "claude" ? "Claude requires a Claude Console API key. Add it in Settings." : "Provider must be 'codex'" },
               { status: 400, headers: CORS_HEADERS },
             );
           }
@@ -827,7 +839,7 @@ export function createServer(options: ServerOptions) {
           }
 
           // Credentials are always written to the session user; never trust a client-supplied userId
-          await repo.saveAuthSession(body.provider as AgentProvider, body.authJson, session.sub);
+          await repo.saveAuthSession(body.provider, body.authJson, session.sub);
           return Response.json({ success: true, provider: body.provider }, { headers: CORS_HEADERS });
         }
 
@@ -844,8 +856,10 @@ export function createServer(options: ServerOptions) {
 
           if (!session) return unauthorized(CORS_HEADERS);
           const dbRecord = await repo.getAuthSessionRecord(provider as AgentProvider, session.sub);
-          const hasDbSession = dbRecord !== null && dbRecord.authJson.trim().length > 0;
-          const authMode = dbRecord?.authMode === "api_key" ? "api_key" : (dbRecord?.authMode || "subscription");
+          const hasDbSession = provider === "claude"
+            ? dbRecord?.authMode === "api_key" && ClaudeApiKeySchema.safeParse(dbRecord.authJson).success
+            : Boolean(dbRecord?.authJson.trim());
+          const authMode = provider === "claude" || dbRecord?.authMode === "api_key" ? "api_key" : "subscription";
 
           return Response.json(
             { provider, configured: hasDbSession, authMode },
