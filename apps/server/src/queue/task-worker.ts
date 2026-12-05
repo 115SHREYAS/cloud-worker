@@ -735,7 +735,7 @@ export class TaskWorker {
               const safeMsg = (prMeta.title || "update from agent").replace(/["$`\\]/g, "");
               const fallbackCommit = await sandbox.exec(`git commit -m "${safeMsg}"`, { cwd: "/workspace" });
               if (fallbackCommit.exitCode !== 0) {
-                const workingDiff = await sandbox.exec(`git diff "${baseBranch}"`, { cwd: "/workspace" });
+                const workingDiff = await sandbox.exec(`git diff "${baseBranch}" -- || git diff HEAD --`, { cwd: "/workspace" });
                 if (workingDiff.exitCode === 0) {
                   await this.repo.updateTask(taskId, { diff: workingDiff.stdout, tokenUsage: cumulativeUsage });
                   await this.emitAndLog({ type: "diff", taskId, diff: workingDiff.stdout, timestamp: Date.now() });
