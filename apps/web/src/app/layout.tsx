@@ -17,9 +17,8 @@ export const metadata: Metadata = {
   description: "Run Codex and Claude Code in isolated cloud sandboxes. Follow live output and review changes on GitHub.",
   icons: {
     icon: [
-      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/cloud-worker-tab.svg", type: "image/svg+xml", sizes: "any" },
     ],
-    shortcut: "/favicon.svg",
     apple: "/logo.svg",
   },
 };
