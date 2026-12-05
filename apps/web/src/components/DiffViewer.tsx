@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { FileCode, Copy, Check, GitCommit } from "lucide-react";
+import { FileDiff, Copy, Check } from "lucide-react";
 
 interface DiffViewerProps {
   diff: string;
@@ -87,10 +87,10 @@ export function DiffViewer({ diff }: DiffViewerProps) {
   if (!diff || !diff.trim() || parsedFiles.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center p-12 text-center text-zinc-500 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/40">
-        <GitCommit className="w-8 h-8 mb-3 text-zinc-600 animate-pulse" />
-        <p className="text-sm font-medium text-zinc-400">No git changes committed yet.</p>
+        <FileDiff size={22} className="mb-3 text-zinc-400" />
+        <p className="text-sm font-medium text-zinc-400">No changes yet</p>
         <p className="text-xs text-zinc-600 mt-1">
-          When the agent edits files and commits patches in the microVM, the live unified diff will appear here.
+          Changes from the agent will appear here.
         </p>
       </div>
     );
@@ -99,12 +99,11 @@ export function DiffViewer({ diff }: DiffViewerProps) {
   return (
     <div className="space-y-4">
       {/* Diff Controls Header */}
-      <div className="flex items-center justify-between px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-lg text-xs">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-zinc-300">
             {parsedFiles.length} {parsedFiles.length === 1 ? "file" : "files"} modified
           </span>
-          <span className="text-zinc-500">•</span>
           <span className="text-emerald-400 font-mono">
             +{parsedFiles.reduce((acc, f) => acc + f.additions, 0)} additions
           </span>
@@ -116,7 +115,7 @@ export function DiffViewer({ diff }: DiffViewerProps) {
         <button
           type="button"
           onClick={handleCopy}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition-colors cursor-pointer"
+          className="cw-composer-trigger flex items-center gap-1.5 px-2 py-1 text-zinc-300"
         >
           {copied ? (
             <>
@@ -142,8 +141,8 @@ export function DiffViewer({ diff }: DiffViewerProps) {
             {/* File Header */}
             <div className="flex items-center justify-between px-4 py-2 bg-zinc-900/90 border-b border-zinc-800">
               <div className="flex items-center gap-2">
-                <FileCode className="w-4 h-4 text-zinc-400" />
-                <span className="font-semibold text-zinc-200">{file.fileName}</span>
+                <FileDiff className="w-4 h-4 text-zinc-400" />
+                <span className="break-all font-medium text-zinc-200">{file.fileName}</span>
               </div>
               <div className="flex items-center gap-2 text-[11px]">
                 <span className="text-emerald-400">+{file.additions}</span>

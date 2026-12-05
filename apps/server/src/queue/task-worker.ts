@@ -801,6 +801,7 @@ export class TaskWorker {
                     taskId,
                     status: "running",
                     message: `Opened Pull Request: ${pr.pullRequestUrl}`,
+                    pullRequestUrl,
                     timestamp: Date.now(),
                   });
                 } else {
@@ -928,6 +929,7 @@ export class TaskWorker {
           message: pullRequestUrl
             ? `Task completed (${turn} turn${turn > 1 ? "s" : ""}). PR: ${pullRequestUrl}`
             : `Task completed (${turn} turn${turn > 1 ? "s" : ""}).`,
+          pullRequestUrl,
           timestamp: Date.now(),
         });
 

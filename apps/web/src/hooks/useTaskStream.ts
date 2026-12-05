@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import type { StreamEvent, TaskStatus } from "@cloud-worker/shared";
 import { StreamEventSchema } from "@cloud-worker/shared";
-import { cancelTask as apiCancelTask } from "../lib/api";
+import { cancelTask as apiCancelTask, fetchTask } from "../lib/api";
 
 export interface ToolCallItem {
   callId: string;
@@ -19,12 +19,14 @@ export interface TaskStreamState {
   status: TaskStatus;
   events: StreamEvent[];
   terminalBuffer: string;
+  terminalOutput: string;
   thoughts: Array<{ thought: string; timestamp: number }>;
   toolCalls: ToolCallItem[];
   diff: string;
   pullRequestUrl: string | null;
   error: string | null;
   isConnected: boolean;
+  isReconnecting: boolean;
   isFinished: boolean;
   currentTurn: number;
   queuedPrompt: string | null;
@@ -44,12 +46,14 @@ export function useTaskStream(
   const [status, setStatus] = useState<TaskStatus>(options?.initialStatus || "pending");
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [terminalBuffer, setTerminalBuffer] = useState<string>("");
+  const [terminalOffset, setTerminalOffset] = useState(0);
   const [thoughts, setThoughts] = useState<Array<{ thought: string; timestamp: number }>>([]);
   const [toolCalls, setToolCalls] = useState<ToolCallItem[]>([]);
   const [diff, setDiff] = useState<string>("");
   const [pullRequestUrl, setPullRequestUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isConnected, setIsConnected] = useState<boolean>(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
   const [currentTurn, setCurrentTurn] = useState<number>(options?.initialTurn || 1);
   const [queuedPrompt, setQueuedPrompt] = useState<string | null>(options?.initialQueuedPrompt || null);
 
@@ -65,17 +69,13 @@ export function useTaskStream(
   const seenEventKeysRef = useRef<Set<string>>(new Set());
 
   const clearTerminal = useCallback(() => {
-    setTerminalBuffer("");
-  }, []);
+    setTerminalOffset(terminalBuffer.length);
+  }, [terminalBuffer.length]);
 
   const cancel = useCallback(async () => {
     if (!taskId) return;
-    try {
-      await apiCancelTask(taskId);
-      setStatus("cancelled");
-    } catch (err) {
-      console.error("Failed to cancel task:", err);
-    }
+    await apiCancelTask(taskId);
+    setStatus("cancelled");
   }, [taskId]);
 
   useEffect(() => {
@@ -86,7 +86,39 @@ export function useTaskStream(
     const streamUrl = `${API_BASE}/api/tasks/${taskId}/stream`;
     const eventSource = new EventSource(streamUrl);
 
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    let hasPullRequest = false;
+    let checkingPullRequest = false;
+
+    const updatePullRequest = (url?: string) => {
+      if (!url || !active) return;
+      hasPullRequest = true;
+      setPullRequestUrl(url);
+    };
+
+    const recoverPullRequest = async () => {
+      if (hasPullRequest || checkingPullRequest) return;
+      checkingPullRequest = true;
+      try {
+        const task = await fetchTask(taskId);
+        if (!hasPullRequest) updatePullRequest(task.pullRequestUrl);
+      } catch {
+        // The live stream can still deliver the link at session completion.
+      } finally {
+        checkingPullRequest = false;
+      }
+    };
+
+    const closeStream = () => {
+      clearTimeout(closeTimer);
+      eventSource.close();
+      setIsConnected(false);
+      setIsReconnecting(false);
+    };
+
     eventSource.onopen = () => {
+      setIsReconnecting(false);
       setIsConnected(true);
       setError(null);
     };
@@ -159,13 +191,20 @@ export function useTaskStream(
           }
           case "status": {
             setStatus(event.status);
+            updatePullRequest(event.pullRequestUrl);
+            if (event.status === "waiting_input" || event.status === "completed") {
+              // Older workers saved the URL without including it in status events.
+              void recoverPullRequest();
+            }
             if (
               event.status === "completed" ||
               event.status === "failed" ||
               event.status === "cancelled"
             ) {
-              eventSource.close();
-              setIsConnected(false);
+              // Legacy logs may end at status, while current runs publish
+              // a trailing done or error event with the actual result.
+              clearTimeout(closeTimer);
+              closeTimer = setTimeout(closeStream, 5000);
             }
             break;
           }
@@ -180,18 +219,15 @@ export function useTaskStream(
           }
           case "done": {
             setStatus("completed");
-            if (event.pullRequestUrl) {
-              setPullRequestUrl(event.pullRequestUrl);
-            }
-            eventSource.close();
-            setIsConnected(false);
+            updatePullRequest(event.pullRequestUrl);
+            void recoverPullRequest();
+            closeStream();
             break;
           }
           case "error": {
             setError(event.message);
             setStatus("failed");
-            eventSource.close();
-            setIsConnected(false);
+            closeStream();
             break;
           }
         }
@@ -202,11 +238,13 @@ export function useTaskStream(
 
     eventSource.onerror = () => {
       setIsConnected(false);
+      setIsReconnecting(true);
     };
 
     return () => {
+      active = false;
+      clearTimeout(closeTimer);
       eventSource.close();
-      setIsConnected(false);
     };
   }, [taskId]);
 
@@ -217,12 +255,14 @@ export function useTaskStream(
     status,
     events,
     terminalBuffer,
+    terminalOutput: terminalBuffer.slice(terminalOffset),
     thoughts,
     toolCalls,
     diff,
     pullRequestUrl,
     error,
     isConnected,
+    isReconnecting,
     isFinished,
     currentTurn,
     queuedPrompt,

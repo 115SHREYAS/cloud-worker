@@ -10,6 +10,7 @@ import {
   UserSchema,
   SaveCredentialsInputSchema,
   UserSettingsSchema,
+  type TaskStatusEvent,
 } from "./index";
 
 describe("Domain contracts (@cloud-worker/shared)", () => {
@@ -55,6 +56,20 @@ describe("Domain contracts (@cloud-worker/shared)", () => {
     if (parsed.type === "stdout") {
       expect(parsed.data).toBe("npm test output...");
     }
+  });
+
+  it("carries a pull request URL without changing task status", () => {
+    const status: TaskStatusEvent = {
+      type: "status",
+      taskId: "task-1",
+      status: "running",
+      timestamp: Date.now(),
+    };
+    const pullRequestUrl = "https://github.com/example/repo/pull/1";
+
+    expect(StreamEventSchema.parse({ ...status, pullRequestUrl })).toEqual({ ...status, pullRequestUrl });
+    expect(StreamEventSchema.parse(status)).toEqual(status);
+    expect(StreamEventSchema.safeParse({ ...status, pullRequestUrl: "invalid" }).success).toBe(false);
   });
 
   it("validates tool result event with exit code", () => {

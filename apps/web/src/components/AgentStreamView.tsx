@@ -1,37 +1,34 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useId } from "react";
 import type { Task, TaskStatus, StreamEvent } from "@cloud-worker/shared";
+import { AVAILABLE_MODELS } from "@cloud-worker/shared";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
-  Brain,
-  Terminal,
-  FileCode,
-  FileText,
-  FileEdit,
-  Search,
-  CheckCircle2,
+  Activity,
   AlertCircle,
-  Sparkles,
-  ChevronDown,
+  ArrowDown,
+  Check,
   ChevronRight,
   Copy,
-  Check,
-  ArrowDown,
-  Loader2,
   ExternalLink,
-  GitBranch,
-  Zap,
+  FileDiff,
+  FileText,
+  GitPullRequest,
+  Search,
+  Terminal,
 } from "lucide-react";
 import { ProviderIcon } from "./ProviderIcon";
 
 export interface AgentStreamViewProps {
-  taskId: string;
   task: Task;
   status: TaskStatus;
   currentTurn: number;
   events: StreamEvent[];
   terminalBuffer: string;
   diff?: string;
+  hidden?: boolean;
   pullRequestUrl?: string | null;
   onSwitchTab?: (tab: "terminal" | "diff") => void;
 }
@@ -254,7 +251,8 @@ function useProcessedStreamItems({
     // 2. If no first-class thought/tool events exist, extract high-level structure from terminalBuffer
     const hasStructuredEvents = Array.from(turnGroups.values()).some((g) =>
       g.items.some(
-        (it) => it.type === "thought" || it.type === "command" || it.type === "file_edit",
+        (it) => it.type === "thought" || it.type === "message" || it.type === "command" ||
+        it.type === "file_edit" || it.type === "file_read" || it.type === "search",
       ),
     );
 
@@ -531,75 +529,176 @@ function useProcessedStreamItems({
   }, [events, terminalBuffer, task, currentTurn]);
 }
 
-/**
- * Clean markdown renderer for thoughts and narrative messages
- */
+
 function MarkdownBlock({ text }: { text: string }) {
-  const paragraphs = text.split(/\n\n+/);
+  return (
+    <div className="cw-chat-markdown">
+      <Markdown
+        remarkPlugins={markdownPlugins}
+        skipHtml
+        disallowedElements={["img"]}
+        components={{
+          a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+        }}
+      >
+        {text}
+      </Markdown>
+    </div>
+  );
+}
+
+const markdownPlugins = [remarkGfm];
+
+function CopyText({ text, label }: { text: string; label: string }) {
+  const [feedback, setFeedback] = useState<"idle" | "copied" | "failed">("idle");
+
+  useEffect(() => {
+    if (feedback === "idle") return;
+    const timeout = window.setTimeout(() => setFeedback("idle"), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [feedback]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedback("copied");
+    } catch {
+      setFeedback("failed");
+    }
+  };
 
   return (
-    <div className="space-y-3 text-xs sm:text-sm text-zinc-200 leading-relaxed font-sans select-text">
-      {paragraphs.map((p, idx) => {
-        const trimmed = p.trim();
-        if (!trimmed) return null;
+    <span className="inline-flex shrink-0 items-center">
+      <button type="button" className="cw-icon-button size-7" onClick={copy} aria-label={label} title={label}>
+        {feedback === "copied" ? <Check size={14} /> : <Copy size={14} />}
+      </button>
+      <span role="status" className={feedback === "failed" ? "text-xs text-rose-300" : "sr-only"}>
+        {feedback === "copied" ? "Copied" : feedback === "failed" ? "Copy failed" : ""}
+      </span>
+    </span>
+  );
+}
 
-        // Fenced code block
-        if (trimmed.startsWith("```")) {
-          const lines = trimmed.split("\n");
-          const lang = lines[0]?.replace("```", "").trim() || "";
-          const code = lines.slice(1, -1).join("\n");
-          return (
-            <div
-              key={idx}
-              className="my-3 rounded-xl border border-zinc-800 bg-[#090a0f] p-3 font-mono text-xs overflow-x-auto text-zinc-200"
-            >
-              {lang && (
-                <div className="text-[10px] text-zinc-500 mb-1.5 font-semibold uppercase font-mono">
-                  {lang}
-                </div>
-              )}
-              <pre className="leading-normal">{code}</pre>
-            </div>
-          );
-        }
+type ConversationBlock =
+  | { kind: "activity"; entries: StreamItem[]; id: string }
+  | { kind: "message" | "completed" | "error"; item: StreamItem; id: string };
 
-        // Heading 3
-        if (trimmed.startsWith("### ")) {
-          return (
-            <h4 key={idx} className="text-sm font-semibold text-zinc-100 pt-2">
-              {trimmed.replace(/^###\s+/, "")}
-            </h4>
-          );
-        }
+function conversationBlocks(items: StreamItem[]) {
+  const blocks: ConversationBlock[] = [];
+  for (const item of items) {
+    if (item.type === "message" || item.type === "completed" || item.type === "error") {
+      blocks.push({ kind: item.type, item, id: item.id });
+      continue;
+    }
+    const previous = blocks.at(-1);
+    if (previous?.kind === "activity") previous.entries.push(item);
+    else blocks.push({ kind: "activity", entries: [item], id: item.id });
+  }
+  return blocks;
+}
 
-        // Heading 2
-        if (trimmed.startsWith("## ")) {
-          return (
-            <h3 key={idx} className="text-base font-semibold text-zinc-100 pt-3">
-              {trimmed.replace(/^##\s+/, "")}
-            </h3>
-          );
-        }
+function ActivityEntry({ item }: { item: StreamItem }) {
+  let label: string;
+  let detail: string | undefined;
+  let Icon = Activity;
 
-        // Bullet list
-        if (
-          trimmed.includes("\n- ") ||
-          trimmed.startsWith("- ") ||
-          trimmed.startsWith("* ")
-        ) {
-          const items = trimmed.split(/\n[-*]\s+/).filter(Boolean);
-          return (
-            <ul key={idx} className="list-disc pl-5 space-y-1.5 text-zinc-300">
-              {items.map((it, i) => (
-                <li key={i}>{it.replace(/^[-*]\s+/, "")}</li>
-              ))}
-            </ul>
-          );
-        }
+  switch (item.type) {
+    case "command":
+      Icon = Terminal;
+      label = "Run command";
+      detail = item.command;
+      break;
+    case "file_edit":
+      Icon = FileDiff;
+      label = item.changeKind === "add" ? "Created" : item.changeKind === "delete" ? "Deleted" : "Edited";
+      detail = item.filePath;
+      break;
+    case "file_read":
+      Icon = FileText;
+      label = "Read";
+      detail = item.filePath;
+      break;
+    case "search":
+      Icon = Search;
+      label = "Searched";
+      detail = item.query || item.filePath;
+      break;
+    case "thought":
+      label = "Reasoning";
+      break;
+    case "diff_update":
+      Icon = FileDiff;
+      label = "Working tree updated";
+      break;
+    default:
+      label = item.title || "Task status updated";
+  }
 
-        return <p key={idx}>{trimmed}</p>;
-      })}
-    </div>
+  const row = (
+    <>
+      <Icon size={14} className="shrink-0" />
+      <span className={detail ? "shrink-0" : "min-w-0 truncate"} title={label}>{label}</span>
+      {detail && <code className="min-w-0 flex-1 truncate text-zinc-300" title={detail}>{detail}</code>}
+      {item.status === "running" && <span className="ml-auto shrink-0 text-xs text-zinc-400">Running</span>}
+      {item.status === "failed" && (
+        <span className="ml-auto shrink-0 text-xs text-rose-300">
+          {item.exitCode === undefined ? "Failed" : `Exit ${item.exitCode}`}
+        </span>
+      )}
+    </>
+  );
+
+  if (!(item.type === "thought" && item.content) && !item.output && !item.command) {
+    return <div className="cw-activity-entry">{row}</div>;
+  }
+
+  return (
+    <details className="cw-activity-disclosure">
+      <summary className="cw-activity-entry">
+        {row}
+        <ChevronRight size={13} className="cw-disclosure-chevron ml-auto shrink-0" />
+      </summary>
+      <div className="cw-activity-details">
+        {item.type === "thought" && item.content && <MarkdownBlock text={item.content} />}
+        {item.command && (
+          <div className="flex min-w-0 items-center gap-2">
+            <code className="min-w-0 flex-1 break-all font-mono text-xs text-zinc-200">{item.command}</code>
+            <CopyText text={item.command} label="Copy command" />
+          </div>
+        )}
+        {item.output && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">{item.output}</pre>}
+      </div>
+    </details>
+  );
+}
+
+function TaskActivity({
+  entries,
+  onReviewChanges,
+}: {
+  entries: StreamItem[];
+  onReviewChanges?: () => void;
+}) {
+  const hasFailure = entries.some((item) => item.status === "failed");
+  const hasChanges = entries.some((item) => item.type === "diff_update" || item.type === "file_edit");
+
+  return (
+    <details className="cw-activity-disclosure">
+      <summary className="cw-activity-summary">
+        <ChevronRight size={14} className="cw-disclosure-chevron shrink-0" />
+        <span>Activity</span>
+        <span className="text-zinc-500">{entries.length}</span>
+        {hasFailure && <span className="ml-auto text-xs text-rose-300">Action failed</span>}
+      </summary>
+      <div className="ml-2 border-l border-line pl-2 sm:ml-3 sm:pl-3">
+        {entries.map((item) => <ActivityEntry key={item.id} item={item} />)}
+        {hasChanges && onReviewChanges && (
+          <button type="button" onClick={onReviewChanges} className="cw-composer-trigger mt-1 px-2 py-1.5 text-xs text-accent">
+            Review changes
+          </button>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -612,24 +711,18 @@ export function AgentStreamView({
   diff,
   pullRequestUrl,
   onSwitchTab,
+  hidden,
 }: AgentStreamViewProps) {
-  const turnGroups = useProcessedStreamItems({
-    events,
-    terminalBuffer,
-    task,
-    currentTurn,
-  });
-
+  const turnGroups = useProcessedStreamItems({ events, terminalBuffer, task, currentTurn });
   const scrollViewportRef = useRef<HTMLDivElement>(null);
-  const [userHasScrolledUp, setUserHasScrolledUp] = useState(false);
-  const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
-  const [expandedCommands, setExpandedCommands] = useState<Record<string, boolean>>({});
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const transcriptId = useId();
+  const provider = task.model.toLowerCase().includes("claude") ? "claude" : "codex";
+  const agentName = provider === "claude" ? "Claude Code" : "Codex";
+  const modelName = AVAILABLE_MODELS.find((model) => model.id === task.model)?.name ?? task.model;
+  const modelDetail = [task.model === "codex" || task.model === "claude" ? null : modelName, task.reasoningEffort ? `${task.reasoningEffort} effort` : null].filter(Boolean).join(" · ");
+  const isWorking = status === "running" || status === "provisioning" || status === "cloning";
 
-  const isRunning = status === "running" || status === "provisioning" || status === "cloning";
-  const isWaiting = status === "waiting_input";
-
-  // Real token usage relayed by the Codex SDK runner (sums across turns)
   const tokenUsage = useMemo(() => {
     let input = 0;
     let output = 0;
@@ -644,514 +737,129 @@ export function AgentStreamView({
     return input + output > 0 ? { input, output, cached } : null;
   }, [events]);
 
-  const formatTokens = (count: number): string =>
-    count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
-
-  // Auto-scroll handler
   useEffect(() => {
-    if (!userHasScrolledUp && scrollViewportRef.current) {
-      scrollViewportRef.current.scrollTop = scrollViewportRef.current.scrollHeight;
-    }
-  }, [turnGroups, userHasScrolledUp, terminalBuffer]);
+    const viewport = scrollViewportRef.current;
+    if (!hidden && atBottom && viewport) viewport.scrollTop = viewport.scrollHeight;
+  }, [turnGroups, atBottom, hidden]);
 
-  const handleScroll = () => {
-    if (!scrollViewportRef.current) return;
-    const { scrollTop, scrollHeight, clientHeight } = scrollViewportRef.current;
-    const isAtBottom = scrollHeight - scrollTop - clientHeight < 60;
-    setUserHasScrolledUp(!isAtBottom);
+  const trackScroll = () => {
+    const viewport = scrollViewportRef.current;
+    if (viewport) setAtBottom(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 60);
   };
 
-  const scrollToBottom = () => {
-    if (scrollViewportRef.current) {
-      scrollViewportRef.current.scrollTo({
-        top: scrollViewportRef.current.scrollHeight,
-        behavior: "smooth",
-      });
-      setUserHasScrolledUp(false);
-    }
+  const jumpToLatest = () => {
+    const viewport = scrollViewportRef.current;
+    if (!viewport) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    viewport.scrollTo({ top: viewport.scrollHeight, behavior: reduceMotion ? "instant" : "smooth" });
+    if (reduceMotion) setAtBottom(true);
   };
 
-  const toggleThought = (id: string) => {
-    setExpandedThoughts((prev) => ({
-      ...prev,
-      [id]: prev[id] === undefined ? false : !prev[id],
-    }));
-  };
-
-  const toggleCommand = (id: string) => {
-    setExpandedCommands((prev) => ({
-      ...prev,
-      [id]: prev[id] === undefined ? true : !prev[id],
-    }));
-  };
-
-  const copyToClipboard = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 2000);
-    } catch {
-      // Fallback
-    }
-  };
-
-  // Active step text for status ribbon
-  const activeStepText = useMemo(() => {
-    if (status === "provisioning") return "Provisioning Firecracker microVM...";
-    if (status === "cloning") return "Preparing workspace & git branch...";
-    if (status === "waiting_input") return "Warm sandbox ready — enter follow-up";
-    if (status === "completed") return "Task complete. Changes pushed.";
-    if (status === "failed") return "Task run failed.";
-    if (status === "cancelled") return "Task was cancelled.";
-
-    const lastGroup = turnGroups[turnGroups.length - 1];
-    if (lastGroup && lastGroup.items.length > 0) {
-      const lastItem = lastGroup.items[lastGroup.items.length - 1];
-      if (lastItem) {
-        if (lastItem.type === "thought") return "Reasoning about solution...";
-        if (lastItem.type === "command" && lastItem.status === "running")
-          return `Running ${lastItem.command}`;
-        if (lastItem.type === "file_edit")
-          return `Modifying ${lastItem.filePath}...`;
-        if (lastItem.type === "file_read")
-          return `Reading ${lastItem.filePath}...`;
-        if (lastItem.type === "search")
-          return `Searching for "${lastItem.query}"...`;
-      }
-    }
-    return `Agent running in the sandbox…`;
-  }, [status, turnGroups]);
+  const formatTokens = (count: number) => count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
+  const statusLabel = status === "provisioning" ? "Starting sandbox…" :
+    status === "cloning" ? "Preparing repository…" :
+    status === "pending" ? "Waiting for an agent…" : "Agent working…";
 
   return (
-    <div className="relative flex flex-col flex-1 h-full min-h-0 bg-[#08090d] text-zinc-100 overflow-hidden font-sans">
-      {/* Stream Ribbon Header */}
-      <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-2.5 bg-background border-b border-line shrink-0 text-xs">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-700/80 font-mono text-[11px] text-zinc-300">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                isRunning
-                  ? "bg-blue-400 animate-pulse"
-                  : isWaiting
-                  ? "bg-amber-400"
-                  : status === "completed"
-                  ? "bg-emerald-400"
-                  : "bg-rose-400"
-              }`}
-            />
-            {task.model}
-          </span>
+    <section hidden={hidden} aria-label="Conversation" className={hidden ? undefined : "relative flex min-h-0 flex-1 flex-col"}>
+      <div
+        id={transcriptId}
+        ref={scrollViewportRef}
+        onScroll={trackScroll}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 sm:px-6"
+      >
+        <div className="mx-auto w-full max-w-[var(--workspace-content-width)] space-y-9 pt-6 pb-10 sm:pt-8">
+          {turnGroups.map((group) => (
+            <article key={group.turn} aria-label={`Turn ${group.turn}`} className="space-y-4">
+              <div className="ml-auto w-fit min-w-0 max-w-[92%] sm:max-w-[80%]">
+                <div className="mb-1 flex items-center justify-end gap-1 text-xs text-zinc-400">
+                  <span>You</span>
+                  <CopyText text={group.prompt} label="Copy prompt" />
+                </div>
+                <p className="rounded-2xl rounded-tr-md border border-line bg-elevated px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-zinc-100">{group.prompt}</p>
+              </div>
 
-          {task.reasoningEffort && (
-            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-950/60 border border-purple-800/60 font-mono text-[11px] text-purple-300">
-              <Brain className="w-3 h-3 text-purple-400" />
-              Reasoning: {task.reasoningEffort}
-            </span>
+              {conversationBlocks(group.items).map((block) => {
+                if (block.kind === "activity") {
+                  return <TaskActivity key={block.id} entries={block.entries} onReviewChanges={diff && onSwitchTab ? () => onSwitchTab("diff") : undefined} />;
+                }
+
+                const { item } = block;
+                if (block.kind === "message") {
+                  return (
+                    <div key={block.id} className="cw-chat-message grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3">
+                      <span className="mt-1 grid size-7 place-items-center rounded-lg border border-line bg-panel">
+                        <ProviderIcon provider={provider} size={17} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="mb-1 flex min-h-7 items-center gap-2">
+                          <span className="shrink-0 text-sm font-medium text-zinc-100">{agentName}</span>
+                          {modelDetail && <span className="truncate text-xs text-zinc-400" title={modelDetail}>{modelDetail}</span>}
+                          {item.content && <CopyText text={item.content} label="Copy response" />}
+                        </div>
+                        <MarkdownBlock text={item.content || ""} />
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (block.kind === "error") {
+                  return (
+                    <div key={block.id} role="alert" className="rounded-lg border border-rose-900/45 bg-rose-950/20 px-3 py-2.5 text-sm text-rose-200">
+                      <div className="flex items-center gap-2 font-medium"><AlertCircle size={15} /> Execution failed</div>
+                      {item.content && <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.content}</p>}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={block.id} className="space-y-2 border-t border-line pt-3 text-sm text-zinc-400">
+                    <div className="flex items-center gap-2"><Check size={15} className="text-emerald-300" /> Turn {item.turn} complete</div>
+                    {item.content && <MarkdownBlock text={item.content} />}
+                    {pullRequestUrl && (
+                      <a href={pullRequestUrl} target="_blank" rel="noreferrer" className="cw-button cw-button-secondary">
+                        <GitPullRequest size={14} /> Pull request <ExternalLink size={12} />
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </article>
+          ))}
+
+          {(isWorking || status === "pending") && (
+            <div className="flex items-center gap-2.5 py-1 text-sm text-zinc-400">
+              <span className="cw-working-dot size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+              <span>{statusLabel}</span>
+            </div>
           )}
 
           {tokenUsage && (
-            <span
-              className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-800/60 font-mono text-[11px] text-emerald-300"
-              title={`Input ${tokenUsage.input.toLocaleString()} · Output ${tokenUsage.output.toLocaleString()} · Cached ${tokenUsage.cached.toLocaleString()} tokens (reported by the Codex harness)`}
-            >
-              <Zap className="w-3 h-3 text-emerald-400" />
-              {formatTokens(tokenUsage.input)} in · {formatTokens(tokenUsage.output)} out
-              {tokenUsage.cached > 0 && (
-                <span className="text-emerald-500/80">· {formatTokens(tokenUsage.cached)} cached</span>
-              )}
-            </span>
-          )}
-
-          <span className="text-zinc-400 truncate hidden md:inline text-xs">
-            {activeStepText}
-          </span>
-        </div>
-
-      </div>
-
-      {/* Main Stream Activity Feed */}
-      <div
-        ref={scrollViewportRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-3 sm:px-6 py-6 space-y-6 scroll-smooth"
-      >
-        {turnGroups.map((group) => (
-          <div key={`turn-${group.turn}`} className="max-w-4xl mx-auto space-y-4">
-            {/* User Prompt Turn Card */}
-            <div className="ml-auto w-fit max-w-full rounded-xl border border-line bg-elevated p-3 sm:max-w-[84%] sm:p-4">
-              <div className="flex items-center justify-between gap-3 mb-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-mono font-medium">
-                    <Sparkles className="w-3 h-3 text-blue-400" />
-                    Turn {group.turn}
-                  </span>
-                  <span className="text-xs text-zinc-500 font-mono">User prompt</span>
-                </div>
-                {group.turn === 1 && task.workingBranch && (
-                  <div className="flex items-center gap-1.5 text-xs font-mono text-zinc-400">
-                    <GitBranch className="w-3 h-3 text-zinc-500" />
-                    <span className="text-blue-400 truncate max-w-24 sm:max-w-xs">
-                      {task.workingBranch}
-                    </span>
-                  </div>
-                )}
+            <details className="cw-activity-disclosure text-xs text-zinc-400">
+              <summary className="cw-activity-summary">
+                <ChevronRight size={14} className="cw-disclosure-chevron shrink-0" />
+                Token usage
+              </summary>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 px-6 py-1">
+                <span title={tokenUsage.input.toLocaleString()}>{formatTokens(tokenUsage.input)} input</span>
+                <span title={tokenUsage.output.toLocaleString()}>{formatTokens(tokenUsage.output)} output</span>
+                {tokenUsage.cached > 0 && <span title={tokenUsage.cached.toLocaleString()}>{formatTokens(tokenUsage.cached)} cached</span>}
               </div>
-              <p className="break-words text-sm text-zinc-100 leading-relaxed select-text whitespace-pre-wrap">
-                {group.prompt}
-              </p>
-            </div>
-
-            {/* Turn Stream Items */}
-            <div className="pl-2 sm:pl-4 space-y-3.5 relative before:absolute before:left-0 before:top-2 before:bottom-2 before:w-px before:bg-zinc-800/80">
-              {group.items.map((item, itemIdx) => {
-                // 1. REASONING & THOUGHT PROCESS CARD
-                if (item.type === "thought") {
-                  const isCollapsed = expandedThoughts[item.id] === false;
-                  const firstSentence =
-                    item.content?.split("\n")[0]?.slice(0, 120) || "Reasoning about solution...";
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-purple-900/30 bg-purple-950/10 p-3.5 transition-all shadow-xs"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleThought(item.id)}
-                        className="w-full flex items-center justify-between gap-3 text-left cursor-pointer group"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-purple-900/40 border border-purple-700/50 text-purple-300">
-                            <Brain className="w-3 h-3 text-purple-300" />
-                          </span>
-                          <span className="text-xs font-semibold text-purple-300 shrink-0">
-                            Thinking
-                          </span>
-                          {isCollapsed && (
-                            <span className="text-xs text-zinc-400 truncate hidden sm:inline">
-                              · {firstSentence}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2 text-zinc-500 text-xs shrink-0">
-                          <span className="text-[11px] font-mono text-purple-400/80 group-hover:text-purple-300 transition-colors">
-                            {isCollapsed ? "Show reasoning" : "Hide reasoning"}
-                          </span>
-                          {isCollapsed ? (
-                            <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
-                          )}
-                        </div>
-                      </button>
-
-                      {!isCollapsed && (
-                        <div className="mt-3 pt-3 border-t border-purple-900/30 text-xs sm:text-sm text-zinc-300 leading-relaxed font-sans">
-                          <MarkdownBlock text={item.content || ""} />
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-
-                // 2. COMPACT TOOL COMMAND CARD (Default Collapsed)
-                if (item.type === "command") {
-                  const isExpanded =
-                    expandedCommands[item.id] ?? (item.status === "failed");
-                  const hasOutput = Boolean(item.output && item.output.trim());
-                  const lineCount = hasOutput
-                    ? item.output!.split("\n").length
-                    : 0;
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-zinc-800 bg-[#0d0e15] overflow-hidden shadow-xs"
-                    >
-                      <div className="flex items-center justify-between gap-3 p-2.5 bg-[#10121a]/80">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-sky-950/60 border border-sky-800/60 text-sky-400">
-                            <Terminal className="w-3 h-3" />
-                          </span>
-                          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 shrink-0 font-semibold">
-                            Run
-                          </span>
-                          <code className="text-xs font-mono font-medium text-sky-300 truncate">
-                            {item.command}
-                          </code>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          {item.status === "running" ? (
-                            <span className="flex items-center gap-1.5 text-[11px] font-mono text-sky-400 bg-sky-950/60 border border-sky-800/40 px-2 py-0.5 rounded-full">
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                              Running
-                            </span>
-                          ) : item.status === "failed" ? (
-                            <span className="flex items-center gap-1 text-[11px] font-mono text-rose-400 bg-rose-950/60 border border-rose-800/40 px-2 py-0.5 rounded-full">
-                              <AlertCircle className="w-3 h-3" />
-                              Exit {item.exitCode ?? 1}
-                            </span>
-                          ) : (
-                            <span className="flex items-center gap-1 text-[11px] font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800/40 px-2 py-0.5 rounded-full">
-                              <CheckCircle2 className="w-3 h-3" />
-                              Exit 0
-                            </span>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => copyToClipboard(item.id, item.command || "")}
-                            title="Copy command"
-                            className="p-1 rounded-md text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 transition-colors cursor-pointer"
-                          >
-                            {copiedId === item.id ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-400" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-
-                          {hasOutput && (
-                            <button
-                              type="button"
-                              onClick={() => toggleCommand(item.id)}
-                              className="flex items-center gap-1 px-1.5 py-0.5 rounded-md text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer text-[11px] font-mono"
-                              title={isExpanded ? "Collapse output" : "Expand output"}
-                            >
-                              <span>{lineCount} lines</span>
-                              {isExpanded ? (
-                                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
-                              ) : (
-                                <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {hasOutput && isExpanded && (
-                        <div className="p-3 bg-[#07080c] text-zinc-300 font-mono text-[11px] max-h-60 overflow-y-auto whitespace-pre-wrap select-text leading-relaxed border-t border-zinc-900">
-                          {item.output}
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-
-                // 3. FILE EDIT CARD
-                if (item.type === "file_edit") {
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-3 p-3 rounded-xl border border-blue-900/30 bg-blue-950/15"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-blue-900/40 border border-blue-700/50 text-blue-400">
-                          <FileEdit className="w-3 h-3" />
-                        </span>
-                        <div className="min-w-0 flex items-center gap-2">
-                          <span className="text-[10px] font-mono uppercase tracking-wider text-blue-400 font-semibold">
-                            {item.changeKind === "add"
-                              ? "Created"
-                              : item.changeKind === "delete"
-                              ? "Deleted"
-                              : "Modified"}
-                          </span>
-                          <span className="text-xs font-mono font-medium text-zinc-200 truncate">
-                            {item.filePath}
-                          </span>
-                        </div>
-                      </div>
-
-                      {diff && onSwitchTab && (
-                        <button
-                          type="button"
-                          onClick={() => onSwitchTab("diff")}
-                          className="flex items-center gap-1 text-[11px] font-mono text-blue-400 hover:text-blue-300 transition-colors cursor-pointer shrink-0"
-                        >
-                          <span>Review diff</span>
-                          <ChevronRight className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                }
-
-                // 4. FILE READ CARD
-                if (item.type === "file_read") {
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900/40 text-xs font-mono text-zinc-400"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                      <span className="text-zinc-500">Read</span>
-                      <span className="text-zinc-300 truncate">{item.filePath}</span>
-                    </div>
-                  );
-                }
-
-                // 5. SEARCH CARD
-                if (item.type === "search") {
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-amber-900/30 bg-amber-950/15 text-xs font-mono text-amber-300/90"
-                    >
-                      <Search className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span className="text-amber-500/80">Search</span>
-                      <span className="text-zinc-200 truncate font-semibold">
-                        &quot;{item.query}&quot;
-                      </span>
-                    </div>
-                  );
-                }
-
-                // 6. ASSISTANT OUTPUT TEXT (Desktop-like response)
-                if (item.type === "message") {
-                  const isLatest =
-                    itemIdx === group.items.length - 1 && group.turn === currentTurn;
-                  return (
-                    <div
-                      key={item.id}
-                      className="min-w-0 py-2"
-                    >
-                      <div className="flex items-center gap-2 mb-2.5 text-zinc-400 text-xs">
-                        <ProviderIcon provider={task.model.toLowerCase().includes("claude") ? "claude" : "codex"} />
-                        <span className="font-semibold text-zinc-200">{task.model}</span>
-                        <span className="text-zinc-600">·</span>
-                        <span className="text-[11px] text-zinc-500">Agent</span>
-                      </div>
-                      <MarkdownBlock text={item.content || ""} />
-                      {isRunning && isLatest && (
-                        <span className="inline-block w-2 h-4 ml-1 bg-blue-400 animate-pulse align-middle" />
-                      )}
-                    </div>
-                  );
-                }
-
-                // 7. DIFF COMMIT NOTIFICATION
-                if (item.type === "diff_update") {
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-blue-900/30 bg-blue-950/20 text-xs font-mono"
-                    >
-                      <div className="flex items-center gap-2 text-blue-400">
-                        <FileCode className="w-3.5 h-3.5" />
-                        <span className="font-semibold">Git working tree updated</span>
-                      </div>
-                      {onSwitchTab && (
-                        <button
-                          type="button"
-                          onClick={() => onSwitchTab("diff")}
-                          className="text-blue-400 hover:text-blue-300 underline cursor-pointer text-[11px]"
-                        >
-                          Inspect changes
-                        </button>
-                      )}
-                    </div>
-                  );
-                }
-
-                // 8. STATUS STEP
-                if (item.type === "status_step") {
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center gap-2 text-xs font-mono text-zinc-400 px-2 py-1"
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                      <span>{item.title}</span>
-                    </div>
-                  );
-                }
-
-                // 9. COMPLETION CARD
-                if (item.type === "completed") {
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-4 space-y-2 text-xs"
-                    >
-                      <div className="flex items-center gap-2 text-emerald-400 font-semibold text-sm">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                        <span>Turn {item.turn} Complete</span>
-                      </div>
-                      {item.content && (
-                        <p className="text-zinc-300 font-sans leading-relaxed">
-                          {item.content}
-                        </p>
-                      )}
-                      {pullRequestUrl && (
-                        <a
-                          href={pullRequestUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-medium shadow-xs transition-colors mt-2"
-                        >
-                          <span>Open Pull Request</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )}
-                    </div>
-                  );
-                }
-
-                // 10. ERROR CARD
-                if (item.type === "error") {
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-rose-900/50 bg-rose-950/20 p-4 space-y-1 text-xs"
-                    >
-                      <div className="flex items-center gap-2 text-rose-400 font-semibold">
-                        <AlertCircle className="w-4 h-4" />
-                        <span>Execution error</span>
-                      </div>
-                      <p className="text-rose-200/90 font-mono whitespace-pre-wrap">
-                        {item.content}
-                      </p>
-                    </div>
-                  );
-                }
-
-                return null;
-              })}
-            </div>
-          </div>
-        ))}
-
-        {/* Live Active Status Indicator at bottom */}
-        {isRunning && (
-          <div className="max-w-4xl mx-auto flex items-center justify-between gap-3 px-2 py-2 text-zinc-400">
-            <div className="flex items-center gap-3">
-              <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
-              <span className="text-xs font-mono font-medium text-blue-300">
-                {activeStepText}
-              </span>
-            </div>
-            <span className="text-[11px] font-mono text-blue-400/80 hidden sm:inline">
-              In-VM execution
-            </span>
-          </div>
-        )}
-
+            </details>
+          )}
+        </div>
       </div>
 
-      {/* Floating Jump to Latest Button */}
-      {userHasScrolledUp && (
+      {!atBottom && (
         <button
           type="button"
-          onClick={scrollToBottom}
-          className="absolute bottom-6 right-6 flex items-center gap-1.5 px-3 py-2 rounded-full border border-zinc-700 bg-zinc-900/95 text-zinc-200 hover:text-white shadow-xl hover:bg-zinc-800 text-xs font-medium cursor-pointer transition-all z-20"
+          onClick={jumpToLatest}
+          aria-controls={transcriptId}
+          className="cw-button cw-button-secondary absolute bottom-3 left-1/2 z-10 -translate-x-1/2 shadow-sm"
         >
-          <ArrowDown className="w-3.5 h-3.5 text-blue-400" />
-          <span>Jump to latest</span>
+          <ArrowDown size={14} /> Jump to latest
         </button>
       )}
-    </div>
+    </section>
   );
 }
