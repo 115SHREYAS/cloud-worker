@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const directory = fileURLToPath(new URL(".", import.meta.url));
 const profile = join(directory, "profile");
 const binary = join(directory, "antigravity");
+const verificationPath = join(directory, "verification.json");
 const args = ["acp", "--gemini-dir", profile, "--app-data-dir", "antigravity-acp"];
 const env = {
   HOME: process.env.HOME,
@@ -18,6 +19,30 @@ const env = {
 };
 
 const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+
+function readVerificationError(pid) {
+  // Antigravity can report end_turn even when Google rejects the model call.
+  // Read only the tail of this ACP process's own log, and keep its contents in the VM.
+  const logDir = join(profile, "antigravity-acp", "log");
+  try {
+    const name = readdirSync(logDir).find((file) => file.startsWith("acp-server-") && file.endsWith(`-${pid}.log`));
+    if (!name) return null;
+    const fd = openSync(join(logDir, name), "r");
+    try {
+      const size = fstatSync(fd).size;
+      const buffer = Buffer.alloc(Math.min(size, 512 * 1024));
+      const count = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+      const tail = buffer.toString("utf8", 0, count);
+      if (!tail.includes("VALIDATION_REQUIRED")) return null;
+      const field = [...tail.matchAll(/"validation_url"\s*:\s*("(?:[^"\\]|\\.){1,8192}")/g)].at(-1);
+      return { url: field ? JSON.parse(field[1]) : null };
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
 
 async function login() {
   const child = spawn(binary, [...args, "--login"], { env, stdio: ["pipe", "pipe", "ignore"] });
@@ -61,6 +86,7 @@ async function login() {
 async function run(promptPath, continued) {
   const cwd = process.cwd();
   const sessionPath = join(directory, "session-id");
+  rmSync(verificationPath, { force: true });
   const child = spawn(binary, [...args, "--sandbox"], { cwd, env, stdio: ["pipe", "pipe", "ignore"] });
   const output = createInterface({ input: child.stdout });
   const pending = new Map();
@@ -164,7 +190,20 @@ async function run(promptPath, continued) {
       writeFileSync(sessionPath, activeSession, { mode: 0o600 });
     }
     prompting = true;
-    const result = await request("session/prompt", { sessionId: activeSession, prompt: [{ type: "text", text: readFileSync(promptPath, "utf8") }] }, 600_000);
+    let result;
+    let promptError;
+    try {
+      result = await request("session/prompt", { sessionId: activeSession, prompt: [{ type: "text", text: readFileSync(promptPath, "utf8") }] }, 600_000);
+    } catch (error) {
+      promptError = error;
+    }
+    const verification = readVerificationError(child.pid);
+    if (verification || /^(?:⚠️?\s*)?Verification Required$/i.test(finalMessage.trim())) {
+      writeFileSync(verificationPath, JSON.stringify(verification?.url ?? null), { mode: 0o600 });
+      process.exitCode = 3;
+      return;
+    }
+    if (promptError) throw promptError;
     if (finalMessage.trim()) emit({ type: "agent_message", message: finalMessage.trim() });
     const usage = result?.usage;
     const isTokenCount = (value) => Number.isSafeInteger(value) && value >= 0;

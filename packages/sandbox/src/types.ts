@@ -84,6 +84,7 @@ export interface AgentSessionResult {
   diff: string;
   durationMs: number;
   refreshedAuthJson?: string;
+  needsAntigravityVerification?: true;
   /** Real token usage reported by the Codex SDK on the final turn (undefined for CLI runs). */
   sdkUsage?: AgentSdkUsageSummary;
   /** Final agent message text reported by the Codex SDK for the turn. */

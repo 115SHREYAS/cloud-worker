@@ -719,10 +719,10 @@ export function AgentStreamView({
   const scrollViewportRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const transcriptId = useId();
-  const provider = task.model.toLowerCase().includes("claude") ? "claude" : "codex";
-  const agentName = provider === "claude" ? "Claude Code" : "Codex";
+  const provider = task.harness ?? (task.model.toLowerCase().includes("claude") ? "claude" : "codex");
+  const agentName = { antigravity: "Google Antigravity", claude: "Claude Code", codex: "Codex" }[provider];
   const modelName = AVAILABLE_MODELS.find((model) => model.id === task.model)?.name ?? task.model;
-  const modelDetail = [task.model === "codex" || task.model === "claude" ? null : modelName, task.reasoningEffort ? `${task.reasoningEffort} effort` : null].filter(Boolean).join(" · ");
+  const modelDetail = [task.model === provider ? null : modelName, task.reasoningEffort ? `${task.reasoningEffort} effort` : null].filter(Boolean).join(" · ");
   const isWorking = status === "running" || status === "provisioning" || status === "cloning";
 
   const tokenUsage = useMemo(() => {

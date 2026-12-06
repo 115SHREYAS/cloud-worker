@@ -1,5 +1,6 @@
 import Image from "next/image";
-import type { ModelOption } from "@cloud-worker/shared";
+import { Sparkles } from "lucide-react";
+import type { Harness, ModelOption } from "@cloud-worker/shared";
 
 const providerIcons = {
   // https://marketplace.visualstudio.com/items?itemName=openai.chatgpt
@@ -12,9 +13,10 @@ export function ProviderIcon({
   provider,
   size = 16,
 }: {
-  provider: ModelOption["provider"];
+  provider: Harness;
   size?: number;
 }) {
+  if (provider === "antigravity") return <Sparkles size={size} aria-hidden="true" className="shrink-0" />;
   return (
     <Image
       src={providerIcons[provider]}

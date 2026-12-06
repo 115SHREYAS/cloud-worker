@@ -315,6 +315,7 @@ export class TaskWorker {
   private readonly activeSandboxes = new Map<string, SandboxManager>();
   private readonly pendingPrompts = new Map<string, string[]>();
   private readonly promptResolvers = new Map<string, (prompt: string | null) => void>();
+  private readonly verificationRetries = new Map<string, () => void>();
   private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly sessionStartTimes = new Map<string, number>();
   private readonly maxTaskDurationMs: number;
@@ -336,6 +337,32 @@ export class TaskWorker {
 
   public getActiveSandbox(taskId: string): SandboxManager | undefined {
     return this.activeSandboxes.get(taskId);
+  }
+
+  public retryAntigravityVerification(taskId: string): boolean {
+    const retry = this.verificationRetries.get(taskId);
+    if (!retry) return false;
+    this.verificationRetries.delete(taskId);
+    retry();
+    return true;
+  }
+
+  private async waitForAntigravityVerification(taskId: string, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted || timeoutMs <= 0) return false;
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+    let stopWaiting = () => {};
+    try {
+      const retry = new Promise<boolean>((resolve) => {
+        stopWaiting = () => resolve(false);
+        deadline.addEventListener("abort", stopWaiting, { once: true });
+        this.verificationRetries.set(taskId, () => resolve(!deadline.aborted));
+      });
+      await this.updateStatus(taskId, "awaiting_verification", "Google requires account verification before Antigravity can run this turn.");
+      return await retry;
+    } finally {
+      deadline.removeEventListener("abort", stopWaiting);
+      this.verificationRetries.delete(taskId);
+    }
   }
 
   public queueFollowUp(taskId: string, prompt: string): { queued: boolean; message: string } {
@@ -588,6 +615,7 @@ export class TaskWorker {
         : "HEAD";
       let turn = 1;
       let currentPrompt = task.prompt;
+      let retryingVerification = false;
       let pullRequestUrl: string | undefined = task.pullRequestUrl;
       let lastFinalMessage: string | undefined;
       let totalInputTokens = 0;
@@ -600,6 +628,7 @@ export class TaskWorker {
         const sessionElapsed = Date.now() - sessionStart;
         const remainingSessionMs = this.maxSessionDurationMs - sessionElapsed;
         if (remainingSessionMs <= 60_000) {
+          if (retryingVerification) throw new Error("The sandbox expired before Antigravity could retry the turn. Start a new task.");
           console.warn(`[task-worker] Session time ceiling reached for ${taskId} (${Math.round(sessionElapsed / 60000)}m)`);
           await this.emitAndLog({
             type: "status",
@@ -612,29 +641,35 @@ export class TaskWorker {
         }
 
         // Update task state for the active turn
-        await this.repo.updateTask(taskId, {
-          currentTurn: turn,
-          status: "running",
-          queuedPrompt: undefined,
-          warmExpiresAt: undefined,
-        });
+        if (!retryingVerification) {
+          await this.repo.updateTask(taskId, {
+            currentTurn: turn,
+            status: "running",
+            queuedPrompt: undefined,
+            warmExpiresAt: undefined,
+          });
+        }
         await this.updateStatus(
           taskId,
           "running",
-          turn === 1 ? `Running ${provider} agent harness` : `Running follow-up turn ${turn}`,
+          retryingVerification ? "Retrying the Antigravity turn" :
+            turn === 1 ? `Running ${provider} agent harness` : `Running follow-up turn ${turn}`,
         );
-        await this.emitAndLog({
-          type: "turn_start",
-          taskId,
-          turn,
-          prompt: currentPrompt,
-          timestamp: Date.now(),
-        });
+        if (!retryingVerification) {
+          await this.emitAndLog({
+            type: "turn_start",
+            taskId,
+            turn,
+            prompt: currentPrompt,
+            timestamp: Date.now(),
+          });
+        }
 
         const stdoutParser = createStdoutEventParser(taskId, async (event) => {
           await this.emitAndLog(event);
         });
 
+        const isContinue = turn > 1 || retryingVerification;
         const runAgent = (agentAuth: AgentAuthentication) => AgentSession.create(taskSandbox, {
           ...agentAuth,
           model: provider === "claude" ? resolveClaudeModel(task.model) : task.model,
@@ -642,7 +677,7 @@ export class TaskWorker {
           workingBranch: task.workingBranch,
           baseBranch: task.repo.branch,
           signal: controller.signal,
-          isContinue: turn > 1,
+          isContinue,
           taskId,
           onEvent: async (events) => {
             for (const event of events) {
@@ -667,7 +702,7 @@ export class TaskWorker {
             });
             await stdoutParser.feed(data).catch(() => {});
           },
-        }).run(currentPrompt, { isContinue: turn > 1 });
+        }).run(currentPrompt, { isContinue });
 
         const result = authentication.provider === "claude"
           ? await authentication.proxy.withTurn(authentication.apiKey, remainingSessionMs, controller.signal, (connection) =>
@@ -675,6 +710,14 @@ export class TaskWorker {
             )
           : await runAgent(authentication);
         await stdoutParser.end().catch(() => {});
+        if (provider === "antigravity" && result.needsAntigravityVerification) {
+          if ((await this.repo.getTask(taskId))?.status === "cancelled") return;
+          const timeLeftMs = this.maxSessionDurationMs - (Date.now() - sessionStart) - 60_000;
+          retryingVerification = await this.waitForAntigravityVerification(taskId, Math.min(this.idleTimeoutMs, timeLeftMs), controller.signal);
+          if (!retryingVerification) throw new Error("Google verification timed out. Start a new Antigravity task after verifying your account.");
+          continue;
+        }
+        retryingVerification = false;
         if (result.finalMessage) {
           lastFinalMessage = result.finalMessage;
         }

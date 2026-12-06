@@ -4,6 +4,7 @@ export const TaskStatusSchema = z.enum([
   "pending",
   "provisioning",
   "awaiting_auth",
+  "awaiting_verification",
   "cloning",
   "running",
   "waiting_input",

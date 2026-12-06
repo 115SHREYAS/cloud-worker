@@ -22,7 +22,7 @@ import {
   summarizeClaudeResultUsage,
   StreamEventSchema,
 } from "@cloud-worker/shared";
-import { AGY_DIR, AGY_RUNNER } from "./antigravity";
+import { AGY_DIR, AGY_RUNNER, ANTIGRAVITY_VERIFICATION_EXIT_CODE } from "./antigravity";
 import {
   ensureCodexSdkRunner,
   CODEX_RUNNER_SCRIPT,
@@ -324,6 +324,7 @@ export class AgentSession {
         diff: result.exitCode === 0 && !this.config.signal?.aborted ? await this.captureFullDiff(cwd, startCommit) : "",
         finalMessage,
         sdkUsage,
+        needsAntigravityVerification: result.exitCode === ANTIGRAVITY_VERIFICATION_EXIT_CODE ? true : undefined,
       };
     } finally {
       await this.sandbox.sandbox.files.remove(promptPath).catch(() => {});

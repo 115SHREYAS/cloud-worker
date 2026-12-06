@@ -25,6 +25,14 @@ export const AntigravityAuthChallengeSchema = z.object({
 
 export type AntigravityAuthChallenge = z.infer<typeof AntigravityAuthChallengeSchema>;
 
+export const AntigravityVerificationUrlSchema = z.string().max(8192).url().refine((value) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.origin === "https://accounts.google.com" &&
+    ["/signin/continue", "/v3/signin/continue"].includes(url.pathname) &&
+    !url.username && !url.password && !url.hash;
+});
+
 export const AntigravityRuntimeChallengeSchema = AntigravityAuthChallengeSchema.extend({
   pid: z.number().int().positive(),
 });

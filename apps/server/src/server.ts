@@ -10,7 +10,7 @@ import {
   type StreamEvent,
   type GitHubInstallation,
 } from "@cloud-worker/shared";
-import { SandboxManager, readAntigravityChallenge, submitAntigravityCode, type AgentProvider } from "@cloud-worker/sandbox";
+import { SandboxManager, readAntigravityChallenge, readAntigravityVerificationUrl, submitAntigravityCode, type AgentProvider } from "@cloud-worker/sandbox";
 import type { TaskRepository } from "./db/repository.ts";
 import type { EventBus } from "./events/event-bus.ts";
 import { dedupeReplayOverlap } from "./events/replay.ts";
@@ -270,6 +270,24 @@ export function createServer(options: ServerOptions) {
           }
           if (method === "GET") return Response.json({ challenge: null }, { headers: CORS_HEADERS });
           return Response.json({ error: "This sign-in challenge is no longer active." }, { status: 409, headers: CORS_HEADERS });
+        }
+
+        const verificationMatch = path.match(/^\/api\/tasks\/([^/]+)\/antigravity-verification$/);
+        if (verificationMatch?.[1] && (method === "GET" || method === "POST")) {
+          if (!session) return unauthorized(CORS_HEADERS);
+          const task = await repo.getTask(verificationMatch[1]);
+          if (!task || task.userId !== session.sub || task.harness !== "antigravity") return taskNotFound(CORS_HEADERS);
+
+          if (task.status === "awaiting_verification" && task.sandboxId) {
+            if (method === "POST" && worker?.retryAntigravityVerification(task.id)) {
+              return new Response(null, { status: 204, headers: CORS_HEADERS });
+            }
+            if (method === "GET") {
+              const sandbox = worker?.getActiveSandbox(task.id);
+              if (sandbox) return Response.json({ url: await readAntigravityVerificationUrl(sandbox) }, { headers: CORS_HEADERS });
+            }
+          }
+          return Response.json({ error: "This verification request is no longer active." }, { status: 409, headers: CORS_HEADERS });
         }
 
         // Task stream (SSE)

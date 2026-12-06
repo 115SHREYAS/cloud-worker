@@ -496,6 +496,7 @@ function OnboardingWizard() {
             </div>
 
             {sampleError && <p role="alert" className="text-xs text-rose-300">Could not open the sample. Try again.</p>}
+            <p className="text-xs text-zinc-400">The sample runs in a temporary sandbox and needs no GitHub access.</p>
             <div className="flex flex-wrap justify-end gap-3 pt-4 border-t border-zinc-900">
               <button
                 type="button"

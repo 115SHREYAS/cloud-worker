@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { AntigravityRuntimeChallengeSchema, type AntigravityAuthChallenge } from "@cloud-worker/shared";
+import { AntigravityRuntimeChallengeSchema, AntigravityVerificationUrlSchema, type AntigravityAuthChallenge } from "@cloud-worker/shared";
 import type { SandboxManager } from "./sandbox";
 
 export const AGY_DIR = "/home/user/.cloud-worker/antigravity";
@@ -7,6 +7,8 @@ export const AGY_RUNNER = `${AGY_DIR}/runner.mjs`;
 const AGY_PROFILE = `${AGY_DIR}/profile`;
 const AGY_BINARY = `${AGY_DIR}/antigravity`;
 const LOGIN_FILE = `${AGY_DIR}/login.json`;
+const VERIFICATION_FILE = `${AGY_DIR}/verification.json`;
+export const ANTIGRAVITY_VERIFICATION_EXIT_CODE = 3;
 const LOGIN_TIMEOUT_MS = 300_000;
 const RELEASE_URL = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz";
 const RELEASE_SHA512 = "b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a";
@@ -56,6 +58,17 @@ async function readLoginFile(sandbox: SandboxManager) {
 export async function readAntigravityChallenge(sandbox: SandboxManager): Promise<AntigravityAuthChallenge | null> {
   const login = await readLoginFile(sandbox);
   return login && { authorizationUrl: login.authorizationUrl, expiresAt: login.expiresAt };
+}
+
+export async function readAntigravityVerificationUrl(sandbox: SandboxManager): Promise<string | null> {
+  try {
+    const contents = await sandbox.readFile(VERIFICATION_FILE);
+    if (contents.length > 16_384) return null;
+    const url = AntigravityVerificationUrlSchema.safeParse(JSON.parse(contents));
+    return url.success ? url.data : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function submitAntigravityCode(sandbox: SandboxManager, code: string): Promise<boolean> {
