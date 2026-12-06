@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import type { AntigravityAuthChallenge } from "@cloud-worker/shared";
-import { fetchAntigravityChallenge, fetchAntigravityVerificationUrl, retryAntigravityTurn, submitAntigravityCode } from "../lib/api";
+import type { AntigravityAuthChallenge, AntigravityVerificationChallenge } from "@cloud-worker/shared";
+import { fetchAntigravityChallenge, fetchAntigravityVerification, retryAntigravityTurn, submitAntigravityCode } from "../lib/api";
 
 export function AntigravitySignIn({ taskId }: { taskId: string }) {
   const [challenge, setChallenge] = useState<AntigravityAuthChallenge | null>(null);
@@ -75,17 +75,16 @@ export function AntigravitySignIn({ taskId }: { taskId: string }) {
 }
 
 export function AntigravityVerification({ taskId }: { taskId: string }) {
-  const [url, setUrl] = useState<string | null>();
+  const [challenge, setChallenge] = useState<AntigravityVerificationChallenge>();
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
     let active = true;
-    fetchAntigravityVerificationUrl(taskId).then((value) => {
-      if (active) setUrl(value);
+    fetchAntigravityVerification(taskId).then((value) => {
+      if (active) setChallenge(value);
     }).catch((err: unknown) => {
       if (active) {
-        setUrl(null);
         setError(err instanceof Error ? err.message : "Could not load the Google verification request.");
       }
     });
@@ -93,10 +92,11 @@ export function AntigravityVerification({ taskId }: { taskId: string }) {
   }, [taskId]);
 
   async function retry() {
+    if (!challenge || retrying) return;
     setRetrying(true);
     setError(undefined);
     try {
-      await retryAntigravityTurn(taskId);
+      await retryAntigravityTurn(taskId, challenge.challengeId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not retry the Antigravity turn.");
       setRetrying(false);
@@ -110,14 +110,14 @@ export function AntigravityVerification({ taskId }: { taskId: string }) {
         Finish verification with the same Google account you used to sign in, then retry the turn.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        {url ? (
-          <a href={url} target="_blank" rel="noreferrer" className="rounded-lg border border-blue-500/40 px-3 py-2 text-xs font-medium text-blue-200 hover:bg-blue-500/10">Verify with Google</a>
-        ) : url === undefined ? (
+        {challenge?.url ? (
+          <a href={challenge.url} target="_blank" rel="noreferrer" className="rounded-lg border border-blue-500/40 px-3 py-2 text-xs font-medium text-blue-200 hover:bg-blue-500/10">Verify with Google</a>
+        ) : !challenge && !error ? (
           <p role="status" className="text-xs text-zinc-400">Loading the verification link…</p>
-        ) : (
+        ) : challenge && (
           <p className="text-xs text-zinc-400">Open Antigravity with the same account to check for Google’s verification prompt.</p>
         )}
-        <button type="button" onClick={retry} disabled={retrying || url === undefined} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50">{retrying ? "Retrying…" : "Retry turn"}</button>
+        <button type="button" onClick={retry} disabled={retrying || !challenge} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50">{retrying ? "Retrying…" : "Retry turn"}</button>
       </div>
       {error && <p role="alert" className="mt-2 text-xs text-rose-300">{error}</p>}
     </section>

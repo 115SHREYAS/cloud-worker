@@ -315,7 +315,12 @@ export class TaskWorker {
   private readonly activeSandboxes = new Map<string, SandboxManager>();
   private readonly pendingPrompts = new Map<string, string[]>();
   private readonly promptResolvers = new Map<string, (prompt: string | null) => void>();
-  private readonly verificationRetries = new Map<string, () => void>();
+  private readonly verificationRetries = new Map<string, {
+    challengeId: string;
+    expiresAt: number;
+    signal: AbortSignal;
+    retry: () => void;
+  }>();
   private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly sessionStartTimes = new Map<string, number>();
   private readonly maxTaskDurationMs: number;
@@ -339,23 +344,35 @@ export class TaskWorker {
     return this.activeSandboxes.get(taskId);
   }
 
-  public retryAntigravityVerification(taskId: string): boolean {
-    const retry = this.verificationRetries.get(taskId);
-    if (!retry) return false;
+  public getAntigravityVerification(taskId: string) {
+    const pending = this.verificationRetries.get(taskId);
+    if (!pending || pending.signal.aborted || pending.expiresAt <= Date.now()) return null;
+    return { challengeId: pending.challengeId, expiresAt: pending.expiresAt };
+  }
+
+  public retryAntigravityVerification(taskId: string, challengeId: string): boolean {
+    const pending = this.verificationRetries.get(taskId);
+    if (!pending || pending.challengeId !== challengeId || pending.signal.aborted || pending.expiresAt <= Date.now()) return false;
     this.verificationRetries.delete(taskId);
-    retry();
+    pending.retry();
     return true;
   }
 
   private async waitForAntigravityVerification(taskId: string, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
     if (signal.aborted || timeoutMs <= 0) return false;
+    const expiresAt = Date.now() + timeoutMs;
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     let stopWaiting = () => {};
     try {
       const retry = new Promise<boolean>((resolve) => {
         stopWaiting = () => resolve(false);
         deadline.addEventListener("abort", stopWaiting, { once: true });
-        this.verificationRetries.set(taskId, () => resolve(!deadline.aborted));
+        this.verificationRetries.set(taskId, {
+          challengeId: crypto.randomUUID(),
+          expiresAt,
+          signal: deadline,
+          retry: () => resolve(true),
+        });
       });
       await this.updateStatus(taskId, "awaiting_verification", "Google requires account verification before Antigravity can run this turn.");
       return await retry;
@@ -713,7 +730,8 @@ export class TaskWorker {
         if (provider === "antigravity" && result.needsAntigravityVerification) {
           if ((await this.repo.getTask(taskId))?.status === "cancelled") return;
           const timeLeftMs = this.maxSessionDurationMs - (Date.now() - sessionStart) - 60_000;
-          retryingVerification = await this.waitForAntigravityVerification(taskId, Math.min(this.idleTimeoutMs, timeLeftMs), controller.signal);
+          const waitMs = Math.min(this.idleTimeoutMs, this.maxTaskDurationMs, timeLeftMs);
+          retryingVerification = await this.waitForAntigravityVerification(taskId, waitMs, controller.signal);
           if (!retryingVerification) throw new Error("Google verification timed out. Start a new Antigravity task after verifying your account.");
           continue;
         }

@@ -14,6 +14,7 @@ import {
   AntigravityAuthChallengeSchema,
   AntigravityCodeSchema,
   AntigravityVerificationUrlSchema,
+  AntigravityVerificationRetrySchema,
   type TaskStatusEvent,
 } from "./index";
 
@@ -38,6 +39,8 @@ describe("Domain contracts (@cloud-worker/shared)", () => {
     expect(AntigravityVerificationUrlSchema.safeParse("https://accounts.google.com/v3/signin/continue?plt=test").success).toBe(true);
     expect(AntigravityVerificationUrlSchema.safeParse("https://accounts.google.com.signin.example/v3/signin/continue").success).toBe(false);
     expect(AntigravityVerificationUrlSchema.safeParse("https://accounts.google.com/url?q=https://example.com").success).toBe(false);
+    expect(AntigravityVerificationRetrySchema.safeParse({ challengeId: crypto.randomUUID() }).success).toBe(true);
+    expect(AntigravityVerificationRetrySchema.safeParse({}).success).toBe(false);
   });
   it("validates a complete task payload", () => {
     const validTask = {

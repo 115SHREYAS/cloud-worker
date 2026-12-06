@@ -33,6 +33,15 @@ export const AntigravityVerificationUrlSchema = z.string().max(8192).url().refin
     !url.username && !url.password && !url.hash;
 });
 
+export const AntigravityVerificationRetrySchema = z.object({ challengeId: z.string().uuid() });
+
+export const AntigravityVerificationChallengeSchema = AntigravityVerificationRetrySchema.extend({
+  url: AntigravityVerificationUrlSchema.nullable(),
+  expiresAt: z.number().int().positive(),
+});
+
+export type AntigravityVerificationChallenge = z.infer<typeof AntigravityVerificationChallengeSchema>;
+
 export const AntigravityRuntimeChallengeSchema = AntigravityAuthChallengeSchema.extend({
   pid: z.number().int().positive(),
 });

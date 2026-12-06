@@ -34,6 +34,10 @@ export interface TaskStreamState {
   clearTerminal: () => void;
 }
 
+function isFinishedStatus(status: TaskStatus): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
 export function useTaskStream(
   taskId: string | null,
   options?: {
@@ -117,6 +121,11 @@ export function useTaskStream(
       setIsReconnecting(false);
     };
 
+    const applyStreamStatus = (next: TaskStatus) => {
+      // Replayed activity can arrive after cancellation or another terminal status.
+      setStatus((current) => isFinishedStatus(current) ? current : next);
+    };
+
     eventSource.onopen = () => {
       setIsReconnecting(false);
       setIsConnected(true);
@@ -190,17 +199,13 @@ export function useTaskStream(
             break;
           }
           case "status": {
-            setStatus(event.status);
+            applyStreamStatus(event.status);
             updatePullRequest(event.pullRequestUrl);
             if (event.status === "waiting_input" || event.status === "completed") {
               // Older workers saved the URL without including it in status events.
               void recoverPullRequest();
             }
-            if (
-              event.status === "completed" ||
-              event.status === "failed" ||
-              event.status === "cancelled"
-            ) {
+            if (isFinishedStatus(event.status)) {
               // Legacy logs may end at status, while current runs publish
               // a trailing done or error event with the actual result.
               clearTimeout(closeTimer);
@@ -218,7 +223,7 @@ export function useTaskStream(
             break;
           }
           case "done": {
-            setStatus("completed");
+            applyStreamStatus("completed");
             updatePullRequest(event.pullRequestUrl);
             void recoverPullRequest();
             closeStream();
@@ -226,7 +231,7 @@ export function useTaskStream(
           }
           case "error": {
             setError(event.message);
-            setStatus("failed");
+            applyStreamStatus("failed");
             closeStream();
             break;
           }
@@ -248,8 +253,7 @@ export function useTaskStream(
     };
   }, [taskId]);
 
-  const isFinished =
-    status === "completed" || status === "failed" || status === "cancelled";
+  const isFinished = isFinishedStatus(status);
 
   return {
     status,

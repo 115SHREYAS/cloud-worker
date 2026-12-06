@@ -10,7 +10,9 @@ import type {
   UserSettings,
   ModelOption,
   AntigravityAuthChallenge,
+  AntigravityVerificationChallenge,
 } from "@cloud-worker/shared";
+import { AntigravityVerificationChallengeSchema } from "@cloud-worker/shared";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -67,15 +69,18 @@ export async function submitAntigravityCode(taskId: string, code: string): Promi
   }
 }
 
-export async function fetchAntigravityVerificationUrl(taskId: string): Promise<string | null> {
+export async function fetchAntigravityVerification(taskId: string): Promise<AntigravityVerificationChallenge> {
   const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-verification`, { cache: "no-store" });
   if (!res.ok) throw new Error("Could not load the Google verification request.");
-  const data: { url: string | null } = await res.json();
-  return data.url;
+  return AntigravityVerificationChallengeSchema.parse(await res.json());
 }
 
-export async function retryAntigravityTurn(taskId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-verification`, { method: "POST" });
+export async function retryAntigravityTurn(taskId: string, challengeId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-verification`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ challengeId }),
+  });
   if (!res.ok) throw new Error("Could not retry this turn. Refresh the task to check whether the sandbox is still active.");
 }
 

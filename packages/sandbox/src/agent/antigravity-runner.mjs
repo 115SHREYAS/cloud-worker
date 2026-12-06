@@ -20,6 +20,33 @@ const env = {
 
 const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 
+function parseVerificationError(log) {
+  if (!log.includes("VALIDATION_REQUIRED")) return null;
+
+  let verification = null;
+  for (const match of log.matchAll(/"error"\s*:\s*(?=\{)/g)) {
+    const body = log.slice(match.index + match[0].length);
+    // The HTTP error body may be indented across multiple log lines.
+    let depth = 0;
+    for (const token of body.matchAll(/[{}]|"(?:\\.|[^"\\])*"/gs)) {
+      if (token[0] === "{") depth++;
+      if (token[0] === "}") depth--;
+      if (depth !== 0) continue;
+      let error;
+      try {
+        error = JSON.parse(body.slice(0, token.index + 1));
+      } catch {
+        break;
+      }
+      if (error?.code !== 403 || error.status !== "PERMISSION_DENIED" || !Array.isArray(error.details)) break;
+      const detail = error.details.find((item) => item?.["@type"] === "type.googleapis.com/google.rpc.ErrorInfo" && item.reason === "VALIDATION_REQUIRED");
+      if (detail) verification = { url: typeof detail.metadata?.validation_url === "string" ? detail.metadata.validation_url : null };
+      break;
+    }
+  }
+  return verification;
+}
+
 function readVerificationError(pid) {
   // Antigravity can report end_turn even when Google rejects the model call.
   // Read only the tail of this ACP process's own log, and keep its contents in the VM.
@@ -32,10 +59,7 @@ function readVerificationError(pid) {
       const size = fstatSync(fd).size;
       const buffer = Buffer.alloc(Math.min(size, 512 * 1024));
       const count = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-      const tail = buffer.toString("utf8", 0, count);
-      if (!tail.includes("VALIDATION_REQUIRED")) return null;
-      const field = [...tail.matchAll(/"validation_url"\s*:\s*("(?:[^"\\]|\\.){1,8192}")/g)].at(-1);
-      return { url: field ? JSON.parse(field[1]) : null };
+      return parseVerificationError(buffer.toString("utf8", 0, count));
     } finally {
       closeSync(fd);
     }
@@ -181,7 +205,10 @@ async function run(promptPath, continued) {
     if (continued) {
       activeSession = readFileSync(sessionPath, "utf8").trim();
       if (!activeSession) throw new Error("The Antigravity session could not be resumed.");
-      const method = capabilities.agentCapabilities?.sessionCapabilities?.resume ? "session/resume" : "session/load";
+      const agentCapabilities = capabilities.agentCapabilities;
+      const method = agentCapabilities?.sessionCapabilities?.resume ? "session/resume" :
+        agentCapabilities?.loadSession === true ? "session/load" : undefined;
+      if (!method) throw new Error("Antigravity does not support restoring sessions. Start a new task.");
       await request(method, { ...sessionConfig, sessionId: activeSession });
     } else {
       const session = await request("session/new", sessionConfig);
@@ -198,8 +225,8 @@ async function run(promptPath, continued) {
       promptError = error;
     }
     const verification = readVerificationError(child.pid);
-    if (verification || /^(?:⚠️?\s*)?Verification Required$/i.test(finalMessage.trim())) {
-      writeFileSync(verificationPath, JSON.stringify(verification?.url ?? null), { mode: 0o600 });
+    if (verification) {
+      writeFileSync(verificationPath, JSON.stringify(verification.url), { mode: 0o600 });
       process.exitCode = 3;
       return;
     }
