@@ -48,8 +48,8 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
   return data.task;
 }
 
-export async function fetchAntigravityChallenge(taskId: string, signal: AbortSignal): Promise<AntigravityAuthChallenge | null> {
-  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-auth`, { signal, cache: "no-store" });
+export async function fetchAntigravityChallenge(taskId: string): Promise<AntigravityAuthChallenge | null> {
+  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-auth`, { cache: "no-store" });
   if (!res.ok) throw new Error("Could not check Google sign-in status.");
   const data: { challenge: AntigravityAuthChallenge | null } = await res.json();
   return data.challenge;

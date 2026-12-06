@@ -36,6 +36,7 @@ import {
   Server,
   Copy,
   ExternalLink,
+  Sparkles,
 } from "lucide-react";
 
 function GitHubIcon({ className = "w-4 h-4" }: { className?: string }) {

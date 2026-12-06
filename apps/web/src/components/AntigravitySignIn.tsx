@@ -12,20 +12,20 @@ export function AntigravitySignIn({ taskId }: { taskId: string }) {
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    const controller = new AbortController();
+    let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const current = await fetchAntigravityChallenge(taskId, controller.signal);
-        if (!controller.signal.aborted) setChallenge(current);
+        const current = await fetchAntigravityChallenge(taskId);
+        if (active) setChallenge(current);
       } catch {
         // The next poll can recover a temporary connection failure.
       }
-      if (!controller.signal.aborted) timer = setTimeout(poll, 1500);
+      if (active) timer = setTimeout(poll, 1500);
     }
     if (!submitted) void poll();
     return () => {
-      controller.abort();
+      active = false;
       clearTimeout(timer);
     };
   }, [taskId, submitted]);
@@ -49,6 +49,9 @@ export function AntigravitySignIn({ taskId }: { taskId: string }) {
   return (
     <section aria-labelledby="antigravity-sign-in" className="m-3 rounded-xl border border-blue-500/25 bg-[#12131b] p-4 text-sm text-zinc-200 sm:m-4">
       <h2 id="antigravity-sign-in" className="font-medium text-white">Sign in to Google for this task</h2>
+      <p className="mt-1 text-xs text-zinc-400">
+        Open Google sign-in, then paste the one-time code here and select Continue. The agent starts after Google verifies the code.
+      </p>
       <p className="mt-1 text-xs text-zinc-400">
         This task uses your personal Antigravity quota. Google may use interactions to improve its services. Keep confidential information out of the sample task. <a href="https://antigravity.google/terms/" target="_blank" rel="noreferrer" className="text-blue-300 underline">Google’s terms</a>
       </p>

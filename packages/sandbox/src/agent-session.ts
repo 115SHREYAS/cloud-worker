@@ -240,7 +240,7 @@ export class AgentSession {
       }
 
       // Always capture refreshed auth credentials even if run failed or timed out
-      if (this.config.provider !== "claude" && this.config.authJson && !this.config.apiKey) {
+      if (this.codexCredentials?.authJson && !this.codexCredentials.apiKey) {
         refreshedAuthJson = await this.captureRefreshedAuth();
       }
     }
@@ -271,6 +271,11 @@ export class AgentSession {
       sdkUsage,
       finalMessage,
     };
+  }
+
+  private get codexCredentials() {
+    const config = this.config;
+    return config.provider === "codex" || config.provider === undefined ? config : undefined;
   }
 
   private async runAntigravity(prompt: string, { isContinue = false }: AgentRunOptions = {}): Promise<AgentSessionResult> {
@@ -471,8 +476,8 @@ export class AgentSession {
       CODEX_HOME: "/home/user/.codex",
     };
 
-    if (this.config.provider !== "claude" && this.config.apiKey) {
-      env.OPENAI_API_KEY = this.config.apiKey;
+    if (this.codexCredentials?.apiKey) {
+      env.OPENAI_API_KEY = this.codexCredentials.apiKey;
     }
     if (this.config.model && this.config.model !== "codex") {
       env.CW_MODEL = this.config.model;
@@ -548,9 +553,9 @@ export class AgentSession {
   }
 
   private async injectAuth(provider: AgentProvider): Promise<void> {
-    if (this.config.provider !== "claude" && provider === "codex") {
-      if (this.config.authJson) {
-        const trimmed = this.config.authJson.trim();
+    if (provider === "codex") {
+      if (this.codexCredentials?.authJson) {
+        const trimmed = this.codexCredentials.authJson.trim();
         const content = trimmed.startsWith("{")
           ? trimmed
           : JSON.stringify({ token: trimmed, created_at: Date.now() }, null, 2);
@@ -624,8 +629,8 @@ export class AgentSession {
       env.CODEX_HOME = "/home/user/.codex";
     }
 
-    if (this.config.provider !== "claude" && provider === "codex" && this.config.apiKey) {
-      env.OPENAI_API_KEY = this.config.apiKey;
+    if (provider === "codex" && this.codexCredentials?.apiKey) {
+      env.OPENAI_API_KEY = this.codexCredentials.apiKey;
     }
 
     if (this.config.githubToken) {

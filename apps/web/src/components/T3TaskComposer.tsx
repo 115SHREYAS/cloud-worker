@@ -61,7 +61,6 @@ interface T3TaskComposerProps {
 }
 
 const SAMPLE_PROMPT = "Add support for a custom greeting and cover it with a test.";
-}
 
 const reasoningOptions = [
   { value: "none", label: "None" },
