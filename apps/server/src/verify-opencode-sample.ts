@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { OPENCODE_DIR, OPENCODE_SAMPLE_MODEL } from "@cloud-worker/sandbox";
-import { SAMPLE_REPO, TaskSchema } from "@cloud-worker/shared";
+import { SAMPLE_REPO, TaskSchema, type StreamEvent } from "@cloud-worker/shared";
 import { z } from "zod";
 import { loadConfig } from "./config/env.ts";
 import { MemoryTaskRepository } from "./db/repository.ts";
@@ -15,7 +15,16 @@ const config = loadConfig();
 assert(config.E2B_API_KEY, "E2B_API_KEY is required for a real smoke run.");
 assert(config.OPENCODE_E2B_TEMPLATE, "Set OPENCODE_E2B_TEMPLATE to an E2B template with at least 1 GiB of RAM.");
 const repo = new MemoryTaskRepository();
-const eventBus = new MemoryEventBus();
+const releaseWarmStatus = Promise.withResolvers<void>();
+const eventBus = new class extends MemoryEventBus {
+  override async publish(event: StreamEvent) {
+    await super.publish(event);
+    // Hold the worker in the status transition while we submit a follow-up.
+    if (event.type === "status" && event.status === "waiting_input" && (await repo.getTask(event.taskId))?.currentTurn === 2) {
+      await releaseWarmStatus.promise;
+    }
+  }
+}();
 const worker = new TaskWorker(repo, eventBus, undefined, config.MAX_TASK_DURATION_MS, config.E2B_API_KEY, undefined, config.OPENCODE_E2B_TEMPLATE);
 const queue = new DirectTaskQueue(worker);
 const server = createServer({ port: 0, repo, eventBus, queue, worker, enableOpenCodeSample: true });
@@ -69,7 +78,8 @@ try {
   assert(sessionId);
   console.log("Turn 1 published the greeting and test diff and entered the warm window.");
 
-  const followUp = await fetch(new URL(`/api/tasks/${taskId}/prompt`, server.url), {
+  const promptUrl = new URL(`/api/tasks/${taskId}/prompt`, server.url);
+  const followUp = await fetch(promptUrl, {
     method: "POST",
     headers,
     body: JSON.stringify({ prompt: "Include the exact word I asked you to remember in your reply. Update README.md with a custom greeting example, then run exactly node --test." }),
@@ -87,17 +97,35 @@ try {
 
   const events = await repo.getLogs(taskId);
   assert(!events.some((event) => event.type === "status" && event.status === "awaiting_auth"));
-  assert(events.some((event) => event.type === "tool_result" && event.tool === "bash" && !event.isError && /# pass [2-9]/.test(event.output)));
+  assert(events.some((event) => event.type === "tool_call" && event.tool === "bash" && event.args.command === "node --test"));
+  assert(events.some((event) => event.type === "tool_call" && event.tool === "write_file" && String(event.args.path).endsWith("greeting.mjs")));
+  assert(events.some((event) => event.type === "tool_result" && event.tool === "bash" && event.exitCode === 0 && /# pass [2-9]/.test(event.output)));
   assert(events.some((event) => event.type === "diff" && event.diff.includes("diff --git a/README.md")));
   const messages = events.filter((event) => event.type === "agent_message");
   assert.match(messages.at(-1)?.message ?? "", /\bgranite\b/i);
   console.log("Turn 2 resumed the same session, recalled the first prompt, passed the tests, and published the cumulative diff.");
+
+  const restore = await sandbox.exec("git restore --source=main -- README.md greeting.mjs greeting.test.mjs");
+  assert.equal(restore.exitCode, 0, restore.stderr);
+  const pending = await fetch(promptUrl, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ prompt: "Run exactly node --test and report the result. Leave all files as they are." }),
+  });
+  assert.equal(pending.status, 200);
+  assert.equal(z.object({ queued: z.boolean() }).parse(await pending.json()).queued, false);
+  releaseWarmStatus.resolve();
+  const third = await waitForTask(taskId, (task) => task.status === "waiting_input" && task.currentTurn === 3);
+  assert.equal(third.diff, "");
+  assert((await repo.getLogs(taskId)).some((event) => event.type === "diff" && event.diff === ""));
+  console.log("Turn 3 accepted a follow-up during the warm transition and cleared the cumulative diff after the revert.");
 
   const finish = await fetch(new URL(`/api/tasks/${taskId}/finish`, server.url), { method: "POST", headers });
   assert.equal(finish.status, 200);
   await waitForTask(taskId, (task) => task.status === "completed");
   taskId = undefined;
 } finally {
+  releaseWarmStatus.resolve();
   if (taskId) {
     await queue.cancel(taskId);
   }

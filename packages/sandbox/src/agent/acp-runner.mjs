@@ -3,7 +3,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
-const toolKinds = new Map([["execute", "bash"], ["read", "read_file"], ["edit", "write_file"]]);
+const toolKinds = new Map([["execute", "bash"], ["read", "read_file"], ["edit", "write_file"], ["search", "list_dir"]]);
+
+function toolArgs(update, tool) {
+  const input = update.rawInput;
+  const title = typeof update.title === "string" ? update.title.slice(0, 1024) : "";
+  const field = (...values) => values.find((value) => typeof value === "string" && value.length > 0)?.slice(0, 8192);
+  if (tool === "bash") return { command: field(input?.command, input?.cmd, title) };
+  const path = field(input?.filePath, input?.path, update.locations?.[0]?.path);
+  if (tool === "list_dir") return { path, query: field(input?.pattern, input?.query, input?.regex, path, title) };
+  return { path, description: title };
+}
 
 export async function runAcp({
   name, binary, args, env, sessionPath, prompt, continued, describeError, configureSession,
@@ -72,11 +82,20 @@ export async function runAcp({
       } else if (typeof update?.toolCallId === "string" && update.sessionUpdate === "tool_call") {
         const tool = toolKinds.get(update.kind);
         if (!tool) return;
-        tools.set(update.toolCallId, tool);
-        emit({ type: "tool_call", callId: update.toolCallId, tool, args: { description: String(update.title ?? "").slice(0, 1024) } });
-      } else if (update?.sessionUpdate === "tool_call_update" && ["completed", "failed"].includes(update.status)) {
-        const tool = tools.get(update.toolCallId);
-        if (!tool) return;
+        const emitted = update.status !== "pending";
+        tools.set(update.toolCallId, { tool, initial: update, emitted });
+        if (emitted) emit({ type: "tool_call", callId: update.toolCallId, tool, args: toolArgs(update, tool) });
+      } else if (update?.sessionUpdate === "tool_call_update") {
+        const call = tools.get(update.toolCallId);
+        if (!call) return;
+        const { tool, initial } = call;
+        if (!call.emitted && ["in_progress", "completed", "failed"].includes(update.status)) {
+          // OpenCode can announce a tool before it has parsed the model's arguments.
+          const details = { ...initial, ...update };
+          emit({ type: "tool_call", callId: update.toolCallId, tool, args: toolArgs(details, tool) });
+          call.emitted = true;
+        }
+        if (update.status !== "completed" && update.status !== "failed") return;
         tools.delete(update.toolCallId);
         const content = Array.isArray(update.content) ? update.content : [];
         const textOutput = content.flatMap((item) =>
@@ -84,7 +103,16 @@ export async function runAcp({
             ? [item.content.text]
             : [],
         ).join("\n");
-        emit({ type: "tool_result", callId: update.toolCallId, tool, output: (textOutput || String(update.title ?? "")).slice(0, 8192), isError: update.status === "failed" });
+        const exit = update.rawOutput?.metadata?.exit;
+        const exitCode = tool === "bash" && Number.isSafeInteger(exit) ? exit : undefined;
+        emit({
+          type: "tool_result",
+          callId: update.toolCallId,
+          tool,
+          output: (textOutput || String(update.title ?? "")).slice(0, 8192),
+          exitCode,
+          isError: update.status === "failed" || (exitCode !== undefined && exitCode !== 0),
+        });
       }
     } else if (message?.id !== undefined && typeof message.method === "string") {
       send({ id: message.id, error: { code: -32601, message: "Client method unavailable" } });

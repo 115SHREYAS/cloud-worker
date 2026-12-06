@@ -963,6 +963,8 @@ export class TaskWorker {
 
           // 2. Otherwise enter warm idle state for up to 10 minutes
           const warmExpiresAt = new Date(Date.now() + maxWaitMs).toISOString();
+          // A follow-up can arrive as soon as the waiting status is visible.
+          const followUp = this.waitForFollowUp(taskId, maxWaitMs);
           await this.repo.updateTask(taskId, {
             status: "waiting_input",
             warmExpiresAt,
@@ -973,7 +975,7 @@ export class TaskWorker {
             `Sandbox warm for ${Math.round(maxWaitMs / 60000)}m. Enter follow-up prompt or finish.`,
           );
 
-          const followUpPrompt = await this.waitForFollowUp(taskId, maxWaitMs);
+          const followUpPrompt = await followUp;
 
           if (controller.signal.aborted) {
             break;
