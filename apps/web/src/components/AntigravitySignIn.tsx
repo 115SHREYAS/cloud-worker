@@ -78,6 +78,7 @@ export function AntigravityVerification({ taskId }: { taskId: string }) {
   const [challenge, setChallenge] = useState<AntigravityVerificationChallenge>();
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string>();
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -89,7 +90,12 @@ export function AntigravityVerification({ taskId }: { taskId: string }) {
       }
     });
     return () => { active = false; };
-  }, [taskId]);
+  }, [taskId, loadAttempt]);
+
+  function reloadVerification() {
+    setError(undefined);
+    setLoadAttempt((attempt) => attempt + 1);
+  }
 
   async function retry() {
     if (!challenge || retrying) return;
@@ -116,6 +122,9 @@ export function AntigravityVerification({ taskId }: { taskId: string }) {
           <p role="status" className="text-xs text-zinc-400">Loading the verification link…</p>
         ) : challenge && (
           <p className="text-xs text-zinc-400">Open Antigravity with the same account to check for Google’s verification prompt.</p>
+        )}
+        {error && !challenge && (
+          <button type="button" onClick={reloadVerification} className="rounded-lg border border-blue-500/40 px-3 py-2 text-xs font-medium text-blue-200 hover:bg-blue-500/10">Reload verification link</button>
         )}
         <button type="button" onClick={retry} disabled={retrying || !challenge} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50">{retrying ? "Retrying…" : "Retry turn"}</button>
       </div>
