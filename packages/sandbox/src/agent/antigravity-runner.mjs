@@ -202,6 +202,7 @@ async function run(promptPath, continued) {
     const capabilities = await request("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "cloud-worker", title: "Cloud Worker", version: "0.1.0" } });
     if (capabilities?.protocolVersion !== 1) throw new Error("Antigravity ACP protocol version is unsupported.");
     const sessionConfig = { cwd, mcpServers: [] };
+    let session;
     if (continued) {
       activeSession = readFileSync(sessionPath, "utf8").trim();
       if (!activeSession) throw new Error("The Antigravity session could not be resumed.");
@@ -209,12 +210,18 @@ async function run(promptPath, continued) {
       const method = agentCapabilities?.sessionCapabilities?.resume ? "session/resume" :
         agentCapabilities?.loadSession === true ? "session/load" : undefined;
       if (!method) throw new Error("Antigravity does not support restoring sessions. Start a new task.");
-      await request(method, { ...sessionConfig, sessionId: activeSession });
+      session = await request(method, { ...sessionConfig, sessionId: activeSession });
     } else {
-      const session = await request("session/new", sessionConfig);
+      session = await request("session/new", sessionConfig);
       activeSession = session?.sessionId;
       if (typeof activeSession !== "string" || !activeSession) throw new Error("Antigravity did not return a session ID.");
       writeFileSync(sessionPath, activeSession, { mode: 0o600 });
+    }
+    // Antigravity's ACP sessions can start in Default even when CLI settings differ.
+    // Approve workspace edits through the advertised mode and keep shell permission rules.
+    const mode = session?.configOptions?.find((option) => option.category === "mode" || option.id === "mode");
+    if (mode?.currentValue !== "accept-edits" && mode?.options?.some((option) => option.value === "accept-edits")) {
+      await request("session/set_config_option", { sessionId: activeSession, configId: mode.id, value: "accept-edits" });
     }
     prompting = true;
     let result;
