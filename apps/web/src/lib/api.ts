@@ -1,6 +1,6 @@
-import { SampleHarnessSchema } from "@cloud-worker/shared";
 import type {
   CreateTaskInput,
+  ConnectedProvider,
   Task,
   StreamEvent,
   GitHubInstallation,
@@ -10,19 +10,9 @@ import type {
   UpdateOnboardingInput,
   UserSettings,
   ModelOption,
-  AntigravityAuthChallenge,
-  AntigravityVerificationChallenge,
-  SampleHarness,
 } from "@cloud-worker/shared";
-import { AntigravityVerificationChallengeSchema } from "@cloud-worker/shared";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
-
-export async function fetchSampleHarnesses(): Promise<SampleHarness[]> {
-  const res = await fetch(`${API_BASE}/api/sample-harnesses`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Could not load the available sample harnesses.");
-  return SampleHarnessSchema.array().parse(await res.json());
-}
 
 export async function fetchTasks(limit = 50): Promise<Task[]> {
   const res = await fetch(`${API_BASE}/api/tasks?limit=${limit}`);
@@ -56,40 +46,6 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
 
   const data = (await res.json()) as { task: Task };
   return data.task;
-}
-
-export async function fetchAntigravityChallenge(taskId: string): Promise<AntigravityAuthChallenge | null> {
-  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-auth`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Could not check Google sign-in status.");
-  const data: { challenge: AntigravityAuthChallenge | null } = await res.json();
-  return data.challenge;
-}
-
-export async function submitAntigravityCode(taskId: string, code: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-auth`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || "Could not submit the Google sign-in code.");
-  }
-}
-
-export async function fetchAntigravityVerification(taskId: string): Promise<AntigravityVerificationChallenge> {
-  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-verification`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Could not load the Google verification request.");
-  return AntigravityVerificationChallengeSchema.parse(await res.json());
-}
-
-export async function retryAntigravityTurn(taskId: string, challengeId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-verification`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ challengeId }),
-  });
-  if (!res.ok) throw new Error("Could not retry this turn. Refresh the task to check whether the sandbox is still active.");
 }
 
 export async function cancelTask(id: string): Promise<void> {
@@ -140,7 +96,7 @@ export async function fetchTaskLogs(id: string): Promise<StreamEvent[]> {
 }
 
 export async function fetchAuthStatus(
-  provider: "codex" | "claude",
+  provider: ConnectedProvider,
 ): Promise<{ provider: string; configured: boolean; authMode?: "subscription" | "api_key" }> {
   const res = await fetch(`${API_BASE}/api/auth/session/${provider}`);
   if (!res.ok) {
@@ -339,7 +295,7 @@ export async function cancelProviderLoginFlow(flowId: string): Promise<{ ok: boo
 }
 
 export async function fetchAvailableModels(
-  harness?: "codex" | "claude",
+  harness?: ConnectedProvider,
   authMode?: "subscription" | "api_key",
 ): Promise<ModelOption[]> {
   try {

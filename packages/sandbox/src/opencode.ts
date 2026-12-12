@@ -1,34 +1,45 @@
 import { readFile } from "node:fs/promises";
+import { OPENCODE_GO_MODEL } from "@cloud-worker/shared";
 import type { SandboxManager } from "./sandbox";
 
 export const OPENCODE_DIR = "/home/user/.cloud-worker/opencode";
 export const OPENCODE_RUNNER = `${OPENCODE_DIR}/runner.mjs`;
-export const OPENCODE_SAMPLE_MODEL = "opencode/deepseek-v4.1-flash-free";
+const PROXY_PROVIDER = "cloud-worker-go";
+export const OPENCODE_RUNTIME_MODEL = `${PROXY_PROVIDER}/${OPENCODE_GO_MODEL}`;
 
 // This is the Linux x64 binary package selected by @opencode/cli@2.4.5.
 const VERSION = "2.4.5";
 const RELEASE_URL = `https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-${VERSION}.tgz`;
 const RELEASE_SHA512 = "Y5N2G9CK3OyyNA32y4kI/zuQytLAeOJAWBJB/GGJVtSz7cZ1w2HM+mRd1GKuU51+8tQUrhLEmq96uaCfJF0mMQ==";
 
-export async function prepareOpenCode(sandbox: SandboxManager): Promise<void> {
+export async function prepareOpenCode(sandbox: SandboxManager, proxyBaseUrl: string): Promise<void> {
   const config = {
-    model: OPENCODE_SAMPLE_MODEL,
+    model: OPENCODE_RUNTIME_MODEL,
     update: "disable",
+    providers: {
+      [PROXY_PROVIDER]: {
+        name: "OpenCode Go",
+        env: ["CLOUD_WORKER_OPENCODE_TOKEN"],
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL: proxyBaseUrl },
+        models: { [OPENCODE_GO_MODEL]: { name: "Kimi K3", tool_call: true } },
+      },
+    },
     permissions: [
       { action: "*", resource: "*", effect: "deny" },
-      ...["read", "edit", "glob", "grep"].map((action) => ({ action, resource: "*", effect: "allow" })),
-      { action: "shell", resource: "node --test", effect: "allow" },
+      ...["read", "edit", "glob", "grep", "shell"].map((action) => ({ action, resource: "*", effect: "allow" })),
     ],
     policies: [
       { action: "plugin.use", resource: "*", effect: "deny" },
       { action: "mcp.use", resource: "*", effect: "deny" },
+      { action: "skill.use", resource: "*", effect: "deny" },
       { action: "integration.connect", resource: "*", effect: "deny" },
       { action: "integration.use", resource: "*", effect: "deny" },
-      { action: "integration.use", resource: "opencode", effect: "allow" },
+      { action: "integration.use", resource: PROXY_PROVIDER, effect: "allow" },
       { action: "provider.use", resource: "*", effect: "deny" },
-      { action: "provider.use", resource: "opencode", effect: "allow" },
+      { action: "provider.use", resource: PROXY_PROVIDER, effect: "allow" },
       { action: "tool.use", resource: "*", effect: "deny" },
-      ...["read:*", "edit:*", "glob:*", "grep:*", "shell:node --test"].map((resource) => ({
+      ...["read:*", "edit:*", "glob:*", "grep:*", "shell:*"].map((resource) => ({
         action: "tool.use", resource, effect: "allow",
       })),
     ],

@@ -50,8 +50,8 @@ export class SandboxManager {
   /**
    * Reconnects to an already running microVM by ID.
    */
-  public static async connect(sandboxId: string, apiKey?: string, timeoutMs?: number): Promise<SandboxManager> {
-    const sandbox = await Sandbox.connect(sandboxId, { apiKey, timeoutMs });
+  public static async connect(sandboxId: string, apiKey?: string): Promise<SandboxManager> {
+    const sandbox = await Sandbox.connect(sandboxId, { apiKey });
     return new SandboxManager(sandbox);
   }
 

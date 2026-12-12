@@ -1,7 +1,7 @@
 import { Template, defaultBuildLogger } from "e2b";
 
 // Run from the workspace root with E2B_API_KEY configured.
-const name = "cloud-worker-opencode-sample";
+const name = "cloud-worker-opencode";
 const result = await Template.build(Template().fromTemplate("base"), name, {
   cpuCount: 2,
   memoryMB: 1024,

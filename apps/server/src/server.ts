@@ -2,17 +2,16 @@ import { z } from "zod";
 import {
   CreateTaskInputSchema,
   ClaudeApiKeySchema,
+  ConnectedProviderSchema,
+  DEFAULT_OPENCODE_MODEL,
+  OpenCodeGoKeySchema,
+  resolveTaskProvider,
   SaveCredentialsInputSchema,
   UpdateOnboardingInputSchema,
   AVAILABLE_MODELS,
-  AntigravityCodeSchema,
-  AntigravityVerificationRetrySchema,
-  isSampleRepo,
-  type SampleHarness,
   type StreamEvent,
   type GitHubInstallation,
 } from "@cloud-worker/shared";
-import { OPENCODE_SAMPLE_MODEL, SandboxManager, readAntigravityChallenge, readAntigravityVerificationUrl, submitAntigravityCode, type AgentProvider } from "@cloud-worker/sandbox";
 import type { TaskRepository } from "./db/repository.ts";
 import type { EventBus } from "./events/event-bus.ts";
 import { dedupeReplayOverlap } from "./events/replay.ts";
@@ -34,6 +33,7 @@ import {
 import { randomBytes } from "crypto";
 import { providerAuthRelay } from "./auth/provider-auth-relay.ts";
 import { CLAUDE_PROXY_PATH, type ClaudeInferenceProxy } from "./auth/claude-inference-proxy.ts";
+import { OPENCODE_PROXY_PATH, type OpenCodeInferenceProxy } from "./auth/opencode-inference-proxy.ts";
 import type { TaskWorker } from "./queue/task-worker.ts";
 
 export interface ServerOptions {
@@ -43,10 +43,10 @@ export interface ServerOptions {
   queue: TaskQueue;
   worker?: TaskWorker;
   claudeProxy?: ClaudeInferenceProxy;
+  openCodeProxy?: OpenCodeInferenceProxy;
   tokenManager?: GitHubTokenManager;
   taskLimiter?: RateLimiter;
   webhookLimiter?: RateLimiter;
-  enableOpenCodeSample?: boolean;
 }
 
 function buildCorsHeaders(origin: string | null): Record<string, string> {
@@ -111,9 +111,6 @@ export function createServer(options: ServerOptions) {
   const { port = 3001, repo, eventBus, queue, worker, tokenManager } = options;
   const taskLimiter = options.taskLimiter ?? new RateLimiter({ windowMs: 60_000, maxRequests: 20 });
   const webhookLimiter = options.webhookLimiter ?? new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
-  const sampleHarnesses: SampleHarness[] = options.enableOpenCodeSample
-    ? ["opencode", "antigravity"]
-    : ["antigravity"];
 
   async function ownedInstallations(session: SessionPayload): Promise<GitHubInstallation[]> {
     if (!session.githubId || !tokenManager?.isConfigured()) return [];
@@ -137,7 +134,6 @@ export function createServer(options: ServerOptions) {
   }
 
   const loginLimiter = new RateLimiter({ windowMs: 15 * 60_000, maxRequests: 5 });
-  const antigravityCodeLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 6 });
   const server = Bun.serve({
     port,
     async fetch(req: Request, server): Promise<Response> {
@@ -147,6 +143,10 @@ export function createServer(options: ServerOptions) {
       if (options.claudeProxy && path.startsWith(`${CLAUDE_PROXY_PATH}/`)) {
         server.timeout(req, 0);
         return options.claudeProxy.forward(req, url);
+      }
+      if (options.openCodeProxy && path.startsWith(`${OPENCODE_PROXY_PATH}/`)) {
+        server.timeout(req, 0);
+        return options.openCodeProxy.forward(req, url);
       }
       const CORS_HEADERS = buildCorsHeaders(req.headers.get("origin"));
 
@@ -175,11 +175,6 @@ export function createServer(options: ServerOptions) {
             },
             { headers: CORS_HEADERS },
           );
-        }
-
-        if (path === "/api/sample-harnesses" && method === "GET") {
-          if (!session) return unauthorized(CORS_HEADERS);
-          return Response.json(sampleHarnesses, { headers: CORS_HEADERS });
         }
 
         // List tasks (session user's tasks only)
@@ -225,12 +220,17 @@ export function createServer(options: ServerOptions) {
           }
 
           const input = parsed.data;
-          const sampleHarness = input.harness === "antigravity" || input.harness === "opencode";
-          if (isSampleRepo(input.repo) !== sampleHarness) {
-            return Response.json({ error: "Choose OpenCode or Google Antigravity for the Cloud Worker sample repository." }, { status: 400, headers: CORS_HEADERS });
-          }
-          if (input.harness === "opencode" && !options.enableOpenCodeSample) {
-            return Response.json({ error: "The OpenCode sample is unavailable on this server." }, { status: 403, headers: CORS_HEADERS });
+          if (resolveTaskProvider(input.model) === "opencode") {
+            if (input.model !== DEFAULT_OPENCODE_MODEL || !input.repo.installationId) {
+              return Response.json({ error: "OpenCode Go requires a supported model and a connected GitHub repository." }, { status: 400, headers: CORS_HEADERS });
+            }
+            if (!options.openCodeProxy) {
+              return Response.json({ error: "OpenCode Go is not configured on this server." }, { status: 503, headers: CORS_HEADERS });
+            }
+            const record = await repo.getAuthSessionRecord("opencode", session.sub);
+            if (record?.authMode !== "api_key" || !OpenCodeGoKeySchema.safeParse(record.authJson).success) {
+              return Response.json({ error: "Connect OpenCode Go in Settings before starting a task." }, { status: 400, headers: CORS_HEADERS });
+            }
           }
           const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           const workingBranch = `agent/patch-${taskId}`;
@@ -251,69 +251,10 @@ export function createServer(options: ServerOptions) {
             }
           }
 
-          const taskInput = input.harness === "opencode"
-            ? { ...input, model: OPENCODE_SAMPLE_MODEL, reasoningEffort: undefined }
-            : input;
-          const task = await repo.createTask(taskId, taskInput, workingBranch, session.sub);
+          const task = await repo.createTask(taskId, input, workingBranch, session.sub);
           await queue.enqueue(taskId);
 
           return Response.json({ task }, { status: 201, headers: CORS_HEADERS });
-        }
-
-        // The short-lived Google challenge travels through the VM and this owner-only route.
-        const antigravityAuthMatch = path.match(/^\/api\/tasks\/([^/]+)\/antigravity-auth$/);
-        if (antigravityAuthMatch?.[1] && (method === "GET" || method === "POST")) {
-          if (!session) return unauthorized(CORS_HEADERS);
-          const task = await repo.getTask(antigravityAuthMatch[1]);
-          if (!task || task.userId !== session.sub || task.harness !== "antigravity") return taskNotFound(CORS_HEADERS);
-
-          if (method === "POST" && !antigravityCodeLimiter.check(session.sub).allowed) {
-            return Response.json({ error: "Too many sign-in attempts. Try again in a minute." }, { status: 429, headers: CORS_HEADERS });
-          }
-          const body = method === "POST" ? AntigravityCodeSchema.safeParse(await req.json().catch(() => null)) : undefined;
-          if (body && !body.success) {
-            return Response.json({ error: "Enter the one-time code shown by Google." }, { status: 400, headers: CORS_HEADERS });
-          }
-          if (task.status === "awaiting_auth" && task.sandboxId) {
-            try {
-              const sandbox = worker?.getActiveSandbox(task.id) ?? await SandboxManager.connect(task.sandboxId, undefined, 1000);
-              if (body?.success) {
-                if (await submitAntigravityCode(sandbox, body.data.code)) return new Response(null, { status: 204, headers: CORS_HEADERS });
-              } else {
-                return Response.json({ challenge: await readAntigravityChallenge(sandbox) }, { headers: CORS_HEADERS });
-              }
-            } catch {
-              // The VM may already have expired or been cancelled.
-            }
-          }
-          if (method === "GET") return Response.json({ challenge: null }, { headers: CORS_HEADERS });
-          return Response.json({ error: "This sign-in challenge is no longer active." }, { status: 409, headers: CORS_HEADERS });
-        }
-
-        const verificationMatch = path.match(/^\/api\/tasks\/([^/]+)\/antigravity-verification$/);
-        if (verificationMatch?.[1] && (method === "GET" || method === "POST")) {
-          if (!session) return unauthorized(CORS_HEADERS);
-          const task = await repo.getTask(verificationMatch[1]);
-          if (!task || task.userId !== session.sub || task.harness !== "antigravity") return taskNotFound(CORS_HEADERS);
-
-          if (task.status === "awaiting_verification" && task.sandboxId) {
-            if (method === "POST") {
-              const input = AntigravityVerificationRetrySchema.safeParse(await req.json().catch(() => null));
-              if (input.success && worker?.retryAntigravityVerification(task.id, input.data.challengeId)) {
-                return new Response(null, { status: 204, headers: CORS_HEADERS });
-              }
-            } else if (worker) {
-              const challenge = worker.getAntigravityVerification(task.id);
-              const sandbox = worker.getActiveSandbox(task.id);
-              if (challenge && sandbox) {
-                const url = await readAntigravityVerificationUrl(sandbox);
-                if (worker.getAntigravityVerification(task.id)?.challengeId === challenge.challengeId) {
-                  return Response.json({ ...challenge, url }, { headers: CORS_HEADERS });
-                }
-              }
-            }
-          }
-          return Response.json({ error: "This verification request is no longer active." }, { status: 409, headers: CORS_HEADERS });
         }
 
         // Task stream (SSE)
@@ -469,19 +410,13 @@ export function createServer(options: ServerOptions) {
             completedAt: new Date().toISOString(),
           });
 
-          if (!cancelled && isSampleRepo(task.repo) && task.sandboxId) {
-            await SandboxManager.connect(task.sandboxId, undefined, 1000).then((sandbox) => sandbox.destroy()).catch(() => {});
-          }
-
-          const cancellation: StreamEvent = {
+          await eventBus.publish({
             type: "status",
             taskId,
             status: "cancelled",
             message: "Task cancelled by user",
             timestamp: Date.now(),
-          };
-          await repo.saveLog(taskId, cancellation);
-          await eventBus.publish(cancellation);
+          });
 
           return Response.json({ success: true, taskId, cancelled }, { headers: CORS_HEADERS });
         }
@@ -766,7 +701,7 @@ export function createServer(options: ServerOptions) {
             return Response.json({ error: "User not found" }, { status: 404, headers: CORS_HEADERS });
           }
           const configuredProviders = (await repo.listAuthSessions(user.id)).filter(
-            ({ provider, authMode }) => provider !== "claude" || authMode === "api_key",
+            ({ provider, authMode }) => provider === "codex" || authMode === "api_key",
           );
           const userInstalls = await repo.listUserInstallations(user.id);
 
@@ -802,9 +737,21 @@ export function createServer(options: ServerOptions) {
           }
 
           const { provider, authMode, credential } = parsed.data;
+          if (provider === "opencode") {
+            if (!options.openCodeProxy) {
+              return Response.json({ error: "OpenCode Go is not configured on this server." }, { status: 503, headers: CORS_HEADERS });
+            }
+            const status = await options.openCodeProxy.validateKey(credential);
+            if (status !== "valid") {
+              const error = status === "no_plan" ? "This key needs an active OpenCode Go subscription."
+                : status === "unauthorized" ? "OpenCode rejected this API key."
+                  : "Cloud Worker could not verify the OpenCode Go key. Try again later.";
+              return Response.json({ error }, { status: status === "unavailable" ? 502 : 400, headers: CORS_HEADERS });
+            }
+          }
           await repo.saveAuthSession(provider, credential, session.sub, authMode);
           await repo.updateUser(session.sub, {
-            defaultModel: provider,
+            defaultModel: provider === "opencode" ? DEFAULT_OPENCODE_MODEL : provider,
             defaultAuthMode: authMode,
           });
 
@@ -932,20 +879,21 @@ export function createServer(options: ServerOptions) {
         // Check if auth session is configured
         const authCheckMatch = path.match(/^\/api\/auth\/session\/([^/]+)$/);
         if (authCheckMatch && method === "GET") {
-          const provider = authCheckMatch[1];
-          if (provider !== "codex" && provider !== "claude") {
+          const parsedProvider = ConnectedProviderSchema.safeParse(authCheckMatch[1]);
+          if (!parsedProvider.success) {
             return Response.json(
-              { error: "Provider must be either 'codex' or 'claude'" },
+              { error: "Unknown provider" },
               { status: 400, headers: CORS_HEADERS },
             );
           }
 
           if (!session) return unauthorized(CORS_HEADERS);
-          const dbRecord = await repo.getAuthSessionRecord(provider as AgentProvider, session.sub);
-          const hasDbSession = provider === "claude"
-            ? dbRecord?.authMode === "api_key" && ClaudeApiKeySchema.safeParse(dbRecord.authJson).success
-            : Boolean(dbRecord?.authJson.trim());
-          const authMode = provider === "claude" || dbRecord?.authMode === "api_key" ? "api_key" : "subscription";
+          const provider = parsedProvider.data;
+          const dbRecord = await repo.getAuthSessionRecord(provider, session.sub);
+          const hasDbSession = provider === "codex" ? Boolean(dbRecord?.authJson.trim()) :
+            dbRecord?.authMode === "api_key" &&
+              (provider === "claude" ? ClaudeApiKeySchema : OpenCodeGoKeySchema).safeParse(dbRecord.authJson).success;
+          const authMode = provider !== "codex" || dbRecord?.authMode === "api_key" ? "api_key" : "subscription";
 
           return Response.json(
             { provider, configured: hasDbSession, authMode },
@@ -1222,7 +1170,12 @@ export function createServer(options: ServerOptions) {
         // List models filtered by agent harness
         if (path === "/api/models" && method === "GET") {
           if (!session) return unauthorized(CORS_HEADERS);
-          const harness = url.searchParams.get("harness") as "codex" | "claude" | null;
+          const harnessParam = url.searchParams.get("harness");
+          const parsedHarness = ConnectedProviderSchema.safeParse(harnessParam);
+          if (harnessParam !== null && !parsedHarness.success) {
+            return Response.json({ error: "Unknown provider" }, { status: 400, headers: CORS_HEADERS });
+          }
+          const harness = parsedHarness.data;
           const authModeParam = url.searchParams.get("authMode");
 
           // Check if an API key is provided by the user for this harness

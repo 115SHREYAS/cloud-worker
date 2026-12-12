@@ -3,16 +3,16 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import {
   AVAILABLE_MODELS,
-  SAMPLE_REPO,
   DEFAULT_CLAUDE_MODEL,
+  DEFAULT_OPENCODE_MODEL,
+  ConnectedProviderSchema,
+  resolveTaskProvider,
+  type ConnectedProvider,
   getAvailableModels,
-  isSampleRepo,
-  SampleHarnessSchema,
   resolveClaudeModel,
   type CreateTaskInput,
   type ReasoningEffort,
   type ModelOption,
-  type SampleHarness,
 } from "@cloud-worker/shared";
 import {
   fetchGitHubBranches,
@@ -29,7 +29,6 @@ import {
   Search,
   Loader2,
   ArrowRight,
-  Sparkles,
 } from "lucide-react";
 import { ProviderIcon } from "./ProviderIcon";
 
@@ -53,8 +52,6 @@ export interface SelectedRepoRef {
 interface T3TaskComposerProps {
   selectedRepo: SelectedRepoRef | null;
   availableRepos: InstalledRepoItem[];
-  sampleHarnesses: SampleHarness[];
-  initialSampleHarness?: SampleHarness;
   onSelectRepo: (repo: SelectedRepoRef) => void;
   onClearRepo?: () => void;
   onSubmit: (input: CreateTaskInput) => Promise<void>;
@@ -63,9 +60,6 @@ interface T3TaskComposerProps {
   defaultAuthMode?: string;
   onOpenRepositorySettings?: () => void;
 }
-
-const SAMPLE_PROMPT = "Add support for a custom greeting and cover it with a test.";
-const SAMPLE_HARNESS_LABELS = { opencode: "OpenCode", antigravity: "Google Antigravity" } satisfies Record<SampleHarness, string>;
 
 const reasoningOptions = [
   { value: "none", label: "None" },
@@ -77,8 +71,6 @@ const reasoningOptions = [
 export function T3TaskComposer({
   selectedRepo,
   availableRepos,
-  sampleHarnesses,
-  initialSampleHarness,
   onSelectRepo,
   onClearRepo,
   onSubmit,
@@ -87,30 +79,25 @@ export function T3TaskComposer({
   defaultAuthMode = "subscription",
   onOpenRepositorySettings,
 }: T3TaskComposerProps) {
-  const isSample = !!selectedRepo && isSampleRepo(selectedRepo);
-  const [prompt, setPrompt] = useState(() => isSample ? SAMPLE_PROMPT : "");
-  const [sampleSelection, setSampleSelection] = useState(initialSampleHarness);
-  const sampleHarness = sampleSelection && sampleHarnesses.includes(sampleSelection)
-    ? sampleSelection
-    : sampleHarnesses[0] ?? "antigravity";
+  const [prompt, setPrompt] = useState("");
 
   // Harness & Model selection
-  const [harness, setHarness] = useState<"codex" | "claude">(() => {
-    return defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
+  const [harness, setHarness] = useState<ConnectedProvider>(() => {
+    return resolveTaskProvider(defaultModel);
   });
   const [harnessAuthMode, setHarnessAuthMode] = useState<"subscription" | "api_key">(() => {
     return defaultAuthMode === "api_key" ? "api_key" : "subscription";
   });
   const [harnessModels, setHarnessModels] = useState<ModelOption[]>(() => {
-    const initialProvider = defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
-    return getAvailableModels(initialProvider, initialProvider === "claude" || defaultAuthMode === "api_key");
+    const initialProvider = resolveTaskProvider(defaultModel);
+    return getAvailableModels(initialProvider, initialProvider !== "codex" || defaultAuthMode === "api_key");
   });
   const [selectedModelId, setSelectedModelId] = useState<string>(() => {
-    const initialProvider = defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
-    const available = getAvailableModels(initialProvider, initialProvider === "claude" || defaultAuthMode === "api_key");
+    const initialProvider = resolveTaskProvider(defaultModel);
+    const available = getAvailableModels(initialProvider, initialProvider !== "codex" || defaultAuthMode === "api_key");
     const found = available.find((m) => m.id === resolveClaudeModel(defaultModel));
     if (found) return found.id;
-    return available[0]?.id || (initialProvider === "claude" ? DEFAULT_CLAUDE_MODEL : "codex");
+    return available[0]?.id || { claude: DEFAULT_CLAUDE_MODEL, opencode: DEFAULT_OPENCODE_MODEL, codex: "codex" }[initialProvider];
   });
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("medium");
 
@@ -142,7 +129,7 @@ export function T3TaskComposer({
     let ignore = false;
     async function loadModels() {
       const authStatus = await fetchAuthStatus(harness).catch(() => null);
-      const mode = harness === "claude"
+      const mode = harness !== "codex"
         ? "api_key"
         : authStatus?.authMode || (defaultAuthMode === "api_key" ? "api_key" : "subscription");
       if (ignore) return;
@@ -161,7 +148,7 @@ export function T3TaskComposer({
 
   // Fetch real branches from GitHub whenever selectedRepo changes
   useEffect(() => {
-    if (!selectedRepo || isSampleRepo(selectedRepo)) return;
+    if (!selectedRepo) return;
 
     const repo = selectedRepo;
     let ignore = false;
@@ -275,11 +262,11 @@ export function T3TaskComposer({
     return branches.filter((b) => b.name.toLowerCase().includes(q));
   }, [branches, branchSearch]);
 
-  const handleSelectHarness = (newHarness: "codex" | "claude") => {
+  const handleSelectHarness = (newHarness: ConnectedProvider) => {
     setHarness(newHarness);
 
     // Pick first available model for this harness
-    const hasApiKey = newHarness === "claude" || harnessAuthMode === "api_key";
+    const hasApiKey = newHarness !== "codex" || harnessAuthMode === "api_key";
     const newModels = getAvailableModels(newHarness, hasApiKey);
     if (newModels.length > 0) {
       setHarnessModels(newModels);
@@ -293,19 +280,18 @@ export function T3TaskComposer({
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedRepo) return;
-    if (!prompt.trim() || isSubmitting || (!isSample && isFetchingBranches)) return;
+    if (!prompt.trim() || isSubmitting || isFetchingBranches) return;
 
     await onSubmit({
       repo: {
         owner: selectedRepo.owner,
         repo: selectedRepo.repo,
-        branch: isSample ? SAMPLE_REPO.branch : selectedBranch || selectedRepo.branch || "main",
+        branch: selectedBranch || selectedRepo.branch || "main",
         installationId: selectedRepo.installationId,
       },
       prompt: prompt.trim(),
-      harness: isSample ? sampleHarness : harness,
-      model: isSample ? sampleHarness : selectedModelObj.id,
-      reasoningEffort: !isSample && selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
+      model: selectedModelObj.id,
+      reasoningEffort: selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
     });
   };
 
@@ -329,18 +315,6 @@ export function T3TaskComposer({
           <p className="mt-2 text-sm leading-relaxed text-zinc-400">
             Pick a GitHub repository to start a new thread.
           </p>
-          <button
-            type="button"
-            onClick={() => {
-              onSelectRepo(SAMPLE_REPO);
-              setSelectedBranch(SAMPLE_REPO.branch);
-              setPrompt(SAMPLE_PROMPT);
-            }}
-            className="mt-5 inline-flex items-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-200 hover:bg-blue-500/20"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Try a sample task
-          </button>
 
           {/* Repo Selection Box */}
           <div className="mt-6 w-full rounded-xl border border-line bg-panel p-2 sm:p-3">
@@ -589,44 +563,21 @@ export function T3TaskComposer({
           />
 
           <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] items-center gap-1 border-t border-line pt-2.5 sm:gap-2">
-            {isSample ? (
-                <div className="col-span-3 flex flex-wrap items-center gap-2 text-xs text-zinc-300">
-                  <select
-                    aria-label="Sample harness"
-                    aria-describedby="sample-harness-details"
-                    value={sampleHarness}
-                    disabled={isSubmitting}
-                    onChange={(event) => setSampleSelection(SampleHarnessSchema.parse(event.target.value))}
-                    className="rounded-lg border border-[#242634] bg-[#12131b] px-2.5 py-1 font-medium text-zinc-200 focus-visible:outline-2 focus-visible:outline-blue-400"
-                  >
-                    {sampleHarnesses.map((choice) => (
-                      <option key={choice} value={choice}>{SAMPLE_HARNESS_LABELS[choice]}</option>
-                    ))}
-                  </select>
-                  <span id="sample-harness-details">
-                    {sampleHarness === "opencode" ? (
-                      <>
-                        Free model · No provider sign-in. Keep prompts free of sensitive data.{" "}
-                        <a href="https://opencode.ai/docs/console/models/#free-models" target="_blank" rel="noreferrer" className="text-blue-300 underline">Model data terms</a>
-                      </>
-                    ) : "Google sign-in required for this task"}
-                  </span>
-                </div>
-            ) : <>
-            <label className="cw-composer-trigger relative grid size-9 place-items-center" title={harness === "codex" ? "OpenAI Codex" : "Claude Agent"}>
+            <label className="cw-composer-trigger relative grid size-9 place-items-center" title={{ codex: "OpenAI Codex", claude: "Claude Agent", opencode: "OpenCode" }[harness]}>
               <ProviderIcon provider={harness} />
               <ChevronDown size={9} className="pointer-events-none absolute right-0.5 bottom-1 text-zinc-500" />
               <select
                 aria-label="Agent"
                 value={harness}
                 onChange={(event) => {
-                  const provider = event.target.value;
-                  if (provider === "codex" || provider === "claude") handleSelectHarness(provider);
+                  const provider = ConnectedProviderSchema.safeParse(event.target.value);
+                  if (provider.success) handleSelectHarness(provider.data);
                 }}
                 className="absolute inset-0 size-full cursor-pointer opacity-0"
               >
                 <option value="codex">OpenAI Codex</option>
                 <option value="claude">Claude Agent</option>
+                <option value="opencode">OpenCode</option>
               </select>
             </label>
 
@@ -671,10 +622,9 @@ export function T3TaskComposer({
               <ChevronDown size={13} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-zinc-500" />
             </label>
 
-            </>}
             <button
               type="submit"
-              disabled={!prompt.trim() || isSubmitting || (!isSample && isFetchingBranches)}
+              disabled={!prompt.trim() || isSubmitting || isFetchingBranches}
               className="cw-button cw-button-primary ml-1 size-9 p-0"
               aria-label="Start task"
               title="Start task"

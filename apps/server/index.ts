@@ -4,6 +4,7 @@ import { createEventBus } from "./src/events/index.ts";
 import { TaskWorker, createTaskQueue, SandboxScavenger } from "./src/queue/index.ts";
 import { createServer } from "./src/server.ts";
 import { GitHubTokenManager, syncGitHubInstallations } from "./src/github/index.ts";
+import { OpenCodeInferenceProxy } from "./src/auth/opencode-inference-proxy.ts";
 import { ClaudeInferenceProxy } from "./src/auth/claude-inference-proxy.ts";
 
 async function bootstrap() {
@@ -33,6 +34,11 @@ async function bootstrap() {
   const proxyUrl = config.CLAUDE_PROXY_URL ?? config.APP_URL;
   const proxyOrigin = proxyUrl ? URL.parse(proxyUrl) : null;
   const claudeProxy = proxyOrigin?.protocol === "https:" ? new ClaudeInferenceProxy(proxyOrigin) : undefined;
+  const openCodeUrl = config.OPENCODE_PROXY_URL ?? proxyUrl;
+  const openCodeOrigin = openCodeUrl ? URL.parse(openCodeUrl) : null;
+  const openCode = openCodeOrigin?.protocol === "https:" && config.OPENCODE_E2B_TEMPLATE
+    ? { proxy: new OpenCodeInferenceProxy(openCodeOrigin), template: config.OPENCODE_E2B_TEMPLATE }
+    : undefined;
   const worker = new TaskWorker(
     repo,
     eventBus,
@@ -40,7 +46,7 @@ async function bootstrap() {
     config.MAX_TASK_DURATION_MS,
     config.E2B_API_KEY,
     claudeProxy,
-    config.OPENCODE_E2B_TEMPLATE,
+    openCode,
   );
   const queue = await createTaskQueue(worker, config.REDIS_URL);
 
@@ -62,7 +68,7 @@ async function bootstrap() {
     worker,
     tokenManager,
     claudeProxy,
-    enableOpenCodeSample: config.ENABLE_OPENCODE_SAMPLE,
+    openCodeProxy: openCode?.proxy,
   });
 
   console.log(`Cloud Worker API listening at http://localhost:${server.port}`);

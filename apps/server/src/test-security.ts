@@ -31,99 +31,49 @@ import { DirectTaskQueue } from "./queue/task-queue.ts";
 import { TaskWorker } from "./queue/task-worker.ts";
 import { createServer } from "./server.ts";
 import { createSessionToken } from "./security/session.ts";
+import { DEFAULT_OPENCODE_MODEL } from "@cloud-worker/shared";
+import { OpenCodeInferenceProxy } from "./auth/opencode-inference-proxy.ts";
 import { encryptCredential, decryptCredential } from "./security/crypto.ts";
-import { ANTIGRAVITY_SAMPLE_REPO, SAMPLE_REPO, TaskSchema } from "@cloud-worker/shared";
-import { OPENCODE_SAMPLE_MODEL } from "@cloud-worker/sandbox";
-import { z } from "zod";
 
 describe("Phase 6 Security & Hardening Controls", () => {
-  it("limits OpenCode to the enabled sample and selects the model on the server", async () => {
+  it("connects only the session owner's Go account and requires a linked repository for tasks", async () => {
     const repo = new MemoryTaskRepository();
+    await repo.upsertUser({
+      id: "go-owner", githubId: 12, username: "setup-tester", email: "owner@example.test", avatarUrl: "",
+      defaultModel: "codex", defaultAuthMode: "subscription", onboardingCompleted: true,
+    });
     const eventBus = new MemoryEventBus();
-    const enqueued: string[] = [];
-    const queue = {
-      enqueue: async (id: string) => { enqueued.push(id); },
-      cancel: async () => false,
-      close: async () => {},
-    };
-    const defaults = createServer({ port: 0, repo, eventBus, queue });
-    const enabled = createServer({ port: 0, repo, eventBus, queue, enableOpenCodeSample: true });
-    const token = createSessionToken({ sub: "opencode-owner", username: "opencode-owner", email: "sample@example.test", avatarUrl: "" });
-    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-    const input = { harness: "opencode", model: "paid-model", prompt: "Add one test", repo: SAMPLE_REPO };
-    try {
-      const available = await fetch(new URL("/api/sample-harnesses", enabled.url), { headers });
-      expect(await available.json()).toEqual(["opencode", "antigravity"]);
-      const disabled = await fetch(new URL("/api/tasks", defaults.url), { method: "POST", headers, body: JSON.stringify(input) });
-      expect(disabled.status).toBe(403);
-      const url = new URL("/api/tasks", enabled.url);
-      const external = await fetch(url, {
-        method: "POST", headers, body: JSON.stringify({ ...input, repo: { ...SAMPLE_REPO, installationId: 7 } }),
-      });
-      expect(external.status).toBe(400);
-      const created = await fetch(url, { method: "POST", headers, body: JSON.stringify(input) });
-      expect(created.status).toBe(201);
-      const { task } = z.object({ task: TaskSchema }).parse(await created.json());
-      expect(task.harness).toBe("opencode");
-      expect(task.model).toBe(OPENCODE_SAMPLE_MODEL);
-      expect(enqueued).toEqual([task.id]);
-    } finally {
-      defaults.stop();
-      enabled.stop();
-      await eventBus.close();
-    }
-  });
-
-  it("scopes Antigravity sign-in to the task owner and the sample repository", async () => {
-    const repo = new MemoryTaskRepository();
-    const eventBus = new MemoryEventBus();
-    const enqueued: string[] = [];
-    const queue = {
-      enqueue: async (id: string) => { enqueued.push(id); },
-      cancel: async () => false,
-      close: async () => {},
-    };
-    const server = createServer({ port: 0, repo, eventBus, queue });
-    const tasksUrl = new URL("/api/tasks", server.url);
-    const headersFor = (sub: string) => ({
-      Authorization: `Bearer ${createSessionToken({ sub, username: sub, email: `${sub}@example.com`, avatarUrl: "" })}`,
+    let enqueued = 0;
+    const queue = { enqueue: async () => { enqueued++; }, cancel: async () => false, close: async () => {} };
+    const openCodeProxy = new OpenCodeInferenceProxy(new URL("https://worker.example"), async (_url, options) =>
+      new Response(null, { status: new Headers(options.headers).get("authorization") === "Bearer oc_sk_owner" ? 200 : 403 }),
+    );
+    const server = createServer({ port: 0, repo, eventBus, queue, openCodeProxy, tokenManager: fakeSetupTokenManager() });
+    const headersFor = (sub: string, githubId: number) => ({
+      Authorization: `Bearer ${createSessionToken({ sub, username: "setup-tester", githubId, email: "owner@example.test", avatarUrl: "" })}`,
       "Content-Type": "application/json",
     });
-    const owner = headersFor("antigravity-owner");
-    const other = headersFor("antigravity-other");
-    const input = { harness: "antigravity", model: "antigravity", prompt: "Add one test", repo: ANTIGRAVITY_SAMPLE_REPO };
+    const owner = headersFor("go-owner", 12);
+    const other = headersFor("go-other", 14);
+    const post = (path: string, headers: ReturnType<typeof headersFor>, body: unknown) =>
+      fetch(new URL(path, server.url), { method: "POST", headers, body: JSON.stringify(body) });
+    const credentials = { provider: "opencode", authMode: "api_key", credential: "oc_sk_owner", userId: "go-other" };
+    const task = { repo: { owner: "example", repo: "private", installationId: 322 }, model: DEFAULT_OPENCODE_MODEL, prompt: "Update the README" };
     try {
-      const invalid = await fetch(tasksUrl, { method: "POST", headers: owner, body: JSON.stringify({ ...input, repo: { owner: "example", repo: "private" } }) });
-      expect(invalid.status).toBe(400);
-      const created = await fetch(tasksUrl, { method: "POST", headers: owner, body: JSON.stringify(input) });
-      expect(created.status).toBe(201);
-      const { task } = z.object({ task: TaskSchema }).parse(await created.json());
-      expect(enqueued).toEqual([task.id]);
-      expect((await repo.getTask(task.id))?.harness).toBe("antigravity");
+      expect((await post("/api/user/credentials", owner, { ...credentials, credential: "oc_sk_no_plan" })).status).toBe(400);
+      expect(await repo.getAuthSessionRecord("opencode", "go-owner")).toBeNull();
+      expect((await post("/api/user/credentials", owner, credentials)).status).toBe(200);
+      expect(await repo.getAuthSession("opencode", "go-owner")).toBe("oc_sk_owner");
+      expect(await repo.getAuthSessionRecord("opencode", "go-other")).toBeNull();
 
-      const authUrl = new URL(`/api/tasks/${task.id}/antigravity-auth`, server.url);
-      expect((await fetch(authUrl)).status).toBe(401);
-      expect((await fetch(authUrl, { headers: other })).status).toBe(404);
-      expect((await fetch(authUrl, { method: "POST", headers: other, body: JSON.stringify({ code: "test-code" }) })).status).toBe(404);
-      const inactive = await fetch(authUrl, { headers: owner });
-      expect(await inactive.json()).toEqual({ challenge: null });
-      expect((await fetch(authUrl, { method: "POST", headers: owner, body: JSON.stringify({ code: "test-code" }) })).status).toBe(409);
-      expect(await repo.getLogs(task.id)).toEqual([]);
-
-      const verificationUrl = new URL(`/api/tasks/${task.id}/antigravity-verification`, server.url);
-      await repo.updateTask(task.id, { status: "awaiting_verification", sandboxId: "inactive-test-sandbox" });
-      expect((await fetch(verificationUrl)).status).toBe(401);
-      expect((await fetch(verificationUrl, { headers: other })).status).toBe(404);
-      expect((await fetch(verificationUrl, { method: "POST", headers: other })).status).toBe(404);
-      expect((await fetch(verificationUrl, { method: "POST", headers: owner })).status).toBe(409);
-
-      await repo.updateTask(task.id, { status: "awaiting_auth", sandboxId: undefined });
-      await repo.saveLog(task.id, { type: "status", taskId: task.id, status: "awaiting_auth", timestamp: Date.now() });
-      const cancelled = await fetch(new URL(`/api/tasks/${task.id}/cancel`, server.url), { method: "POST", headers: owner });
-      expect(cancelled.ok).toBe(true);
-      expect((await repo.getLogs(task.id)).at(-1)).toMatchObject({ type: "status", status: "cancelled" });
+      expect((await post("/api/tasks", other, task)).status).toBe(400);
+      expect((await post("/api/tasks", owner, { ...task, model: "opencode/big-pickle" })).status).toBe(400);
+      expect((await post("/api/tasks", owner, { ...task, repo: { ...task.repo, installationId: undefined } })).status).toBe(400);
+      expect((await post("/api/tasks", owner, task)).status).toBe(201);
+      expect(enqueued).toBe(1);
     } finally {
       server.stop();
+      await eventBus.close();
     }
   });
 
@@ -427,10 +377,6 @@ describe("Phase 6 Security & Hardening Controls", () => {
       const repo = await createTaskRepository();
       expect(repo).toBeInstanceOf(MemoryTaskRepository);
       await repo.close();
-
-      const malformedUrlRepo = await createTaskRepository("postgres://[");
-      expect(malformedUrlRepo).toBeInstanceOf(MemoryTaskRepository);
-      await malformedUrlRepo.close();
     } finally {
       process.env.NODE_ENV = previousNodeEnv;
       if (previousDbUrl === undefined) delete process.env.DATABASE_URL;

@@ -35,8 +35,6 @@ export const EnvironmentSchema = z.object({
   DATABASE_URL: z.string().optional(),
   REDIS_URL: z.string().optional(),
   E2B_API_KEY: z.string().optional(),
-  ENABLE_OPENCODE_SAMPLE: z.stringbool().default(false),
-  OPENCODE_E2B_TEMPLATE: z.string().trim().min(1).optional(),
   GITHUB_APP_ID: z.coerce.number().int().positive().optional(),
   GITHUB_APP_PRIVATE_KEY: z.string().optional(),
   GITHUB_WEBHOOK_SECRET: z.string().optional(),
@@ -54,6 +52,11 @@ export const EnvironmentSchema = z.object({
     (value) => URL.parse(value)?.protocol === "https:",
     "Claude proxy URL must use HTTPS",
   ).optional(),
+  OPENCODE_E2B_TEMPLATE: z.string().trim().min(1).optional(),
+  OPENCODE_PROXY_URL: z.string().url().refine(
+    (value) => URL.parse(value)?.protocol === "https:",
+    "OpenCode proxy URL must use HTTPS",
+  ).optional(),
   MAX_TASK_DURATION_MS: z.coerce.number().int().positive().default(900_000), // 15 minutes
   MAX_TOOL_ITERATIONS: z.coerce.number().int().positive().default(50),
 });
@@ -65,10 +68,6 @@ export function loadConfig(env = process.env): ServerEnvironment {
   if (!result.success) {
     console.error("[config] Invalid environment configuration:", result.error.format());
     throw new Error(`Environment validation failed: ${result.error.message}`);
-  }
-
-  if (result.data.ENABLE_OPENCODE_SAMPLE && !result.data.OPENCODE_E2B_TEMPLATE) {
-    throw new Error("ENABLE_OPENCODE_SAMPLE requires OPENCODE_E2B_TEMPLATE with at least 1 GiB of RAM.");
   }
 
   const config = result.data;

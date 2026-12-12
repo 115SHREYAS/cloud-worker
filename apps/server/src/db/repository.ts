@@ -77,7 +77,6 @@ function mapRowToTask(row: TaskRow): TaskRecord {
     },
     prompt: row.prompt,
     model: row.model,
-    harness: row.harness ?? undefined,
     reasoningEffort: (row.reasoningEffort as ReasoningEffort) ?? undefined,
     workingBranch: row.workingBranch,
     currentTurn: row.currentTurn ?? undefined,
@@ -138,7 +137,6 @@ export class DrizzleTaskRepository implements TaskRepository {
         repoInstallationId: input.repo.installationId,
         prompt: input.prompt,
         model: input.model,
-        harness: input.harness ?? null,
         reasoningEffort: input.reasoningEffort ?? null,
         workingBranch,
         createdAt: now,
@@ -174,7 +172,7 @@ export class DrizzleTaskRepository implements TaskRepository {
   }
 
   async listActiveTasks(limit = 100, userId?: string): Promise<TaskRecord[]> {
-    const activeStatuses = ["pending", "provisioning", "awaiting_auth", "awaiting_verification", "cloning", "running", "waiting_input"];
+    const activeStatuses = ["pending", "provisioning", "cloning", "running", "waiting_input"];
     if (userId) {
       const rows = await this.db
         .select()
@@ -562,7 +560,6 @@ export class MemoryTaskRepository implements TaskRepository {
       repo: input.repo,
       prompt: input.prompt,
       model: input.model,
-      harness: input.harness,
       reasoningEffort: input.reasoningEffort,
       workingBranch,
       createdAt: now,
@@ -587,7 +584,7 @@ export class MemoryTaskRepository implements TaskRepository {
   }
 
   async listActiveTasks(limit = 100, userId?: string): Promise<TaskRecord[]> {
-    const activeStatuses = new Set(["pending", "provisioning", "awaiting_auth", "awaiting_verification", "cloning", "running", "waiting_input"]);
+    const activeStatuses = new Set(["pending", "provisioning", "cloning", "running", "waiting_input"]);
     let list = Array.from(this.tasks.values()).filter((t) => activeStatuses.has(t.status));
     if (userId) {
       list = list.filter((t) => t.userId === userId);

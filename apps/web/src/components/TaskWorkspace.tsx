@@ -7,7 +7,6 @@ import { sendFollowUpPrompt, finishTaskSession } from "../lib/api";
 import { TerminalView } from "./TerminalView";
 import { DiffViewer } from "./DiffViewer";
 import { AgentStreamView } from "./AgentStreamView";
-import { AntigravitySignIn, AntigravityVerification } from "./AntigravitySignIn";
 import {
   ArrowUp, Check, Clock3, ExternalLink, FileDiff, GitBranch,
   GitPullRequest, Loader2, MessageSquare, RefreshCw, Square, Terminal,
@@ -30,8 +29,6 @@ const taskTabs = [
 const taskStatuses = {
   pending: { label: "Queued", color: "bg-zinc-500" },
   provisioning: { label: "Starting sandbox", color: "bg-accent" },
-  awaiting_auth: { label: "Waiting for Google sign-in", color: "bg-amber-300" },
-  awaiting_verification: { label: "Waiting for Google verification", color: "bg-amber-300" },
   cloning: { label: "Preparing repo", color: "bg-accent" },
   running: { label: "Running", color: "bg-accent" },
   waiting_input: { label: "Ready for input", color: "bg-amber-300" },
@@ -203,9 +200,6 @@ export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskW
   const effectivePullRequestUrl = pullRequestUrl || task.pullRequestUrl;
   const currentDiff = diff ?? task.diff ?? "";
   const taskStatus = taskStatuses[status];
-  const verificationEvent = status === "awaiting_verification"
-    ? events.findLast((event) => event.type === "status" && event.status === "awaiting_verification")
-    : undefined;
 
   useEffect(() => {
     if (pullRequestUrl && pullRequestUrl !== task.pullRequestUrl) {
@@ -281,11 +275,6 @@ export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskW
       {actionError && <p role="alert" className="border-b border-line px-4 py-2 text-sm text-rose-300">{actionError}</p>}
       {isReconnecting && !isFinished && (
         <p role="status" className="border-b border-line px-4 py-2 text-xs text-zinc-400">Reconnecting to live output…</p>
-      )}
-
-      {status === "awaiting_auth" && <AntigravitySignIn taskId={task.id} />}
-      {status === "awaiting_verification" && (
-        <AntigravityVerification key={`${task.id}:${verificationEvent?.timestamp ?? "initial"}`} taskId={task.id} />
       )}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

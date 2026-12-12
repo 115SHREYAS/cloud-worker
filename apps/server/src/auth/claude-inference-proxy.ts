@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { InferenceTurns } from "./inference-turns.ts";
 import type { ClaudeProxyConnection } from "@cloud-worker/sandbox";
 
 export const CLAUDE_PROXY_PATH = "/api/worker/claude";
@@ -9,13 +9,8 @@ const responseHeaders = ["content-type", "request-id", "retry-after"];
 
 type FetchUpstream = (url: URL, options: RequestInit) => Promise<Response>;
 
-interface ClaudeTurn {
-  apiKey: string;
-  signal: AbortSignal;
-}
-
 export class ClaudeInferenceProxy {
-  private readonly turns = new Map<string, ClaudeTurn>();
+  private readonly turns = new InferenceTurns<string>();
   private readonly baseUrl: string;
 
   constructor(origin: URL, private readonly fetchUpstream: FetchUpstream = fetch) {
@@ -28,21 +23,7 @@ export class ClaudeInferenceProxy {
     taskSignal: AbortSignal,
     run: (connection: ClaudeProxyConnection) => Promise<T>,
   ): Promise<T> {
-    taskSignal.throwIfAborted();
-    const token = randomBytes(32).toString("hex");
-    const controller = new AbortController();
-    const signal = AbortSignal.any([taskSignal, controller.signal]);
-    const revoke = () => this.turns.delete(token);
-    signal.addEventListener("abort", revoke, { once: true });
-    this.turns.set(token, { apiKey, signal });
-    const timer = setTimeout(() => controller.abort(), lifetimeMs);
-    timer.unref();
-    try {
-      return await run({ baseUrl: this.baseUrl, token });
-    } finally {
-      clearTimeout(timer);
-      controller.abort();
-    }
+    return this.turns.run(apiKey, lifetimeMs, taskSignal, (token) => run({ baseUrl: this.baseUrl, token }));
   }
 
   async forward(request: Request, url: URL): Promise<Response> {
@@ -51,15 +32,14 @@ export class ClaudeInferenceProxy {
       return proxyError(404, "not_found_error", "Unknown Claude proxy endpoint.");
     }
 
-    const auth = request.headers.get("authorization");
-    const turn = auth?.startsWith("Bearer ") ? this.turns.get(auth.slice(7)) : undefined;
-    if (!turn || turn.signal.aborted) {
+    const turn = this.turns.get(request);
+    if (!turn) {
       return proxyError(401, "authentication_error", "The Claude execution token is invalid or has expired.");
     }
 
     const upstreamUrl = new URL(path, ANTHROPIC_ORIGIN);
     if (url.searchParams.get("beta") === "true") upstreamUrl.searchParams.set("beta", "true");
-    const headers = new Headers({ "x-api-key": turn.apiKey });
+    const headers = new Headers({ "x-api-key": turn.value });
     for (const name of requestHeaders) {
       const value = request.headers.get(name);
       if (value !== null) headers.set(name, value);

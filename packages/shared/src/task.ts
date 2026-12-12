@@ -1,10 +1,12 @@
 import { z } from "zod";
+import type { ConnectedProvider } from "./user";
+
+export const OPENCODE_GO_MODEL = "kimi-k3";
+export const DEFAULT_OPENCODE_MODEL = `opencode-go/${OPENCODE_GO_MODEL}`;
 
 export const TaskStatusSchema = z.enum([
   "pending",
   "provisioning",
-  "awaiting_auth",
-  "awaiting_verification",
   "cloning",
   "running",
   "waiting_input",
@@ -33,26 +35,10 @@ export type RepoRef = z.infer<typeof RepoRefSchema>;
 export const ReasoningEffortSchema = z.enum(["none", "low", "medium", "high"]);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
-export const SampleHarnessSchema = z.enum(["antigravity", "opencode"]);
-export type SampleHarness = z.infer<typeof SampleHarnessSchema>;
-export const HarnessSchema = z.enum(["codex", "claude", ...SampleHarnessSchema.options]);
-export type Harness = z.infer<typeof HarnessSchema>;
-
-export const SAMPLE_REPO = { owner: "cloud-worker", repo: "sample", branch: "main" } satisfies RepoRef;
-
-export function isSampleRepo(repo: RepoRef): boolean {
-  return repo.owner === SAMPLE_REPO.owner && repo.repo === SAMPLE_REPO.repo &&
-    repo.branch === SAMPLE_REPO.branch && repo.installationId === undefined && repo.baseCommit === undefined;
-}
-
-// Preserve the sample names used by existing callers.
-export const ANTIGRAVITY_SAMPLE_REPO = SAMPLE_REPO;
-export const isAntigravitySampleRepo = isSampleRepo;
-
 export interface ModelOption {
   id: string;
   name: string;
-  provider: "codex" | "claude";
+  provider: ConnectedProvider;
   description: string;
   supportsReasoning: boolean;
   defaultEffort?: ReasoningEffort;
@@ -165,6 +151,15 @@ export const AVAILABLE_MODELS: ModelOption[] = [
     badge: "API Key",
     requiresApiKey: true,
   },
+  {
+    id: DEFAULT_OPENCODE_MODEL,
+    name: "Kimi K3",
+    provider: "opencode",
+    description: "Coding model using your OpenCode Go plan",
+    supportsReasoning: false,
+    requiresApiKey: true,
+  },
+
   // Claude API models
   {
     id: DEFAULT_CLAUDE_MODEL,
@@ -195,6 +190,12 @@ export const AVAILABLE_MODELS: ModelOption[] = [
   },
 ];
 
+export function resolveTaskProvider(model: string): ConnectedProvider {
+  const id = model.toLowerCase();
+  if (id.startsWith("opencode-go/") || id.startsWith("opencode/")) return "opencode";
+  return id.includes("claude") || id.includes("anthropic") ? "claude" : "codex";
+}
+
 export function resolveClaudeModel(model: string): string {
   switch (model.toLowerCase()) {
     case "claude":
@@ -210,7 +211,7 @@ export function resolveClaudeModel(model: string): string {
   }
 }
 
-export function getSubscriptionModels(provider?: "codex" | "claude"): ModelOption[] {
+export function getSubscriptionModels(provider?: ConnectedProvider): ModelOption[] {
   return AVAILABLE_MODELS.filter((m) => {
     if (provider && m.provider !== provider) return false;
     return !m.requiresApiKey;
@@ -218,7 +219,7 @@ export function getSubscriptionModels(provider?: "codex" | "claude"): ModelOptio
 }
 
 export function getAvailableModels(
-  provider?: "codex" | "claude",
+  provider?: ConnectedProvider,
   hasApiKey = false,
 ): ModelOption[] {
   return AVAILABLE_MODELS.filter((m) => {
@@ -232,7 +233,6 @@ export const CreateTaskInputSchema = z.object({
   repo: RepoRefSchema,
   prompt: z.string().min(5, "Prompt must be at least 5 characters long"),
   model: z.string().default("codex"),
-  harness: HarnessSchema.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
 });
 
@@ -253,7 +253,6 @@ export const TaskSchema = z.object({
   repo: RepoRefSchema,
   prompt: z.string(),
   model: z.string(),
-  harness: HarnessSchema.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
   workingBranch: z.string(),
   sandboxId: z.string().optional(),

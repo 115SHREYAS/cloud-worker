@@ -17,7 +17,7 @@ function toolArgs(update, tool) {
 
 export async function runAcp({
   name, binary, args, env, sessionPath, prompt, continued, describeError, configureSession,
-  promptTimeoutMs = 600_000, sessionUpdateError, inspectPrompt,
+  promptTimeoutMs = 600_000, sessionUpdateError,
 }) {
   const cwd = process.cwd();
   const child = spawn(binary, args, { cwd, env, stdio: ["pipe", "pipe", "ignore"] });
@@ -146,15 +146,7 @@ export async function runAcp({
     }
     await configureSession?.(request, activeSession, session);
     prompting = true;
-    let result;
-    let promptError;
-    try {
-      result = await request("session/prompt", { sessionId: activeSession, prompt: [{ type: "text", text: prompt }] }, promptTimeoutMs);
-    } catch (error) {
-      promptError = error;
-    }
-    if (inspectPrompt?.(child.pid)) return;
-    if (promptError) throw promptError;
+    const result = await request("session/prompt", { sessionId: activeSession, prompt: [{ type: "text", text: prompt }] }, promptTimeoutMs);
     if (finalMessage.trim()) emit({ type: "agent_message", message: finalMessage.trim() });
     const usage = result?.usage;
     const isTokenCount = (value) => Number.isSafeInteger(value) && value >= 0;

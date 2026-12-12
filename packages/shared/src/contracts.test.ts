@@ -10,38 +10,10 @@ import {
   UserSchema,
   SaveCredentialsInputSchema,
   UserSettingsSchema,
-  ANTIGRAVITY_SAMPLE_REPO,
-  AntigravityAuthChallengeSchema,
-  AntigravityCodeSchema,
-  AntigravityVerificationUrlSchema,
-  AntigravityVerificationRetrySchema,
   type TaskStatusEvent,
 } from "./index";
 
 describe("Domain contracts (@cloud-worker/shared)", () => {
-  it("accepts a task-scoped Antigravity request and only a Google code challenge", () => {
-    const task = CreateTaskInputSchema.parse({
-      harness: "antigravity", model: "antigravity", repo: ANTIGRAVITY_SAMPLE_REPO, prompt: "Add a greeting test",
-    });
-    expect(task.harness).toBe("antigravity");
-    expect(TaskStatusSchema.parse("awaiting_auth")).toBe("awaiting_auth");
-    expect(TaskStatusSchema.parse("awaiting_verification")).toBe("awaiting_verification");
-    const url = new URL("https://accounts.google.com/o/oauth2/auth");
-    url.search = new URLSearchParams({ state: "test", response_type: "code", redirect_uri: "https://antigravity.google/oauth-callback" }).toString();
-    const challenge = { authorizationUrl: url.href, expiresAt: Date.now() + 1000 };
-    expect(AntigravityAuthChallengeSchema.safeParse(challenge).success).toBe(true);
-    url.searchParams.set("redirect_uri", "http://localhost:3000/callback");
-    expect(AntigravityAuthChallengeSchema.safeParse({ ...challenge, authorizationUrl: url.href }).success).toBe(false);
-    expect(AntigravityAuthChallengeSchema.safeParse({ ...challenge, authorizationUrl: "not-a-url" }).success).toBe(false);
-    expect(AntigravityCodeSchema.safeParse({ code: "test-code\nsecond" }).success).toBe(false);
-  });
-  it("accepts only Google account verification links", () => {
-    expect(AntigravityVerificationUrlSchema.safeParse("https://accounts.google.com/v3/signin/continue?plt=test").success).toBe(true);
-    expect(AntigravityVerificationUrlSchema.safeParse("https://accounts.google.com.signin.example/v3/signin/continue").success).toBe(false);
-    expect(AntigravityVerificationUrlSchema.safeParse("https://accounts.google.com/url?q=https://example.com").success).toBe(false);
-    expect(AntigravityVerificationRetrySchema.safeParse({ challengeId: crypto.randomUUID() }).success).toBe(true);
-    expect(AntigravityVerificationRetrySchema.safeParse({}).success).toBe(false);
-  });
   it("validates a complete task payload", () => {
     const validTask = {
       id: "550e8400-e29b-41d4-a716-446655440000",

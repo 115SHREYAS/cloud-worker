@@ -1,5 +1,4 @@
 import { pgTable, text, integer, real, timestamp, jsonb, boolean } from "drizzle-orm/pg-core";
-import type { Harness } from "@cloud-worker/shared";
 
 export const users = pgTable("users", {
   id: text("id").primaryKey(),
@@ -25,7 +24,6 @@ export const tasks = pgTable("tasks", {
   repoInstallationId: integer("repo_installation_id"),
   prompt: text("prompt").notNull(),
   model: text("model").notNull().default("codex"),
-  harness: text("harness").$type<Harness>(),
   reasoningEffort: text("reasoning_effort"),
   workingBranch: text("working_branch").notNull(),
   currentTurn: integer("current_turn"),

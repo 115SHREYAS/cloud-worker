@@ -1,11 +1,11 @@
 import { canWriteRepository } from "../github/token-manager.ts";
 import type { TaskRepository, TaskRecord } from "../db/repository.ts";
 import type { EventBus } from "../events/event-bus.ts";
-import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName, SampleHarness } from "@cloud-worker/shared";
-import { ClaudeApiKeySchema, isSampleRepo, resolveClaudeModel } from "@cloud-worker/shared";
-import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, prepareAntigravity, prepareOpenCode, signInToAntigravity, type AgentAuthentication, type AgentProvider } from "@cloud-worker/sandbox";
+import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName } from "@cloud-worker/shared";
+import { ClaudeApiKeySchema, DEFAULT_OPENCODE_MODEL, OpenCodeGoKeySchema, resolveClaudeModel, resolveTaskProvider } from "@cloud-worker/shared";
+import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, prepareOpenCode, type AgentAuthentication, type AgentProvider } from "@cloud-worker/sandbox";
+import type { OpenCodeInferenceProxy } from "../auth/opencode-inference-proxy.ts";
 import type { ClaudeInferenceProxy } from "../auth/claude-inference-proxy.ts";
-import { initializeSampleWorkspace } from "./sample-workspace.ts";
 import {
   createPullRequest,
   formatPullRequestBody,
@@ -15,7 +15,8 @@ import {
 
 type TaskCredentials =
   | { provider: "codex"; authJson?: string; apiKey?: string }
-  | { provider: "claude"; apiKey: string };
+  | { provider: "claude"; apiKey: string }
+  | { provider: "opencode"; apiKey: string };
 
 function estimateTokenUsage(stdout: string, stderr: string, prompt: string): TokenUsage {
   const combined = `${stdout}\n${stderr}`;
@@ -315,12 +316,6 @@ export class TaskWorker {
   private readonly activeSandboxes = new Map<string, SandboxManager>();
   private readonly pendingPrompts = new Map<string, string[]>();
   private readonly promptResolvers = new Map<string, (prompt: string | null) => void>();
-  private readonly verificationRetries = new Map<string, {
-    challengeId: string;
-    expiresAt: number;
-    signal: AbortSignal;
-    retry: () => void;
-  }>();
   private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly sessionStartTimes = new Map<string, number>();
   private readonly maxTaskDurationMs: number;
@@ -335,52 +330,10 @@ export class TaskWorker {
     maxTaskDurationMs = 900_000,
     e2bApiKey?: string,
     private readonly claudeProxy?: ClaudeInferenceProxy,
-    private readonly openCodeTemplate?: string,
+    private readonly openCode?: { proxy: OpenCodeInferenceProxy; template: string },
   ) {
     this.maxTaskDurationMs = maxTaskDurationMs;
     this.e2bApiKey = e2bApiKey;
-  }
-
-  public getActiveSandbox(taskId: string): SandboxManager | undefined {
-    return this.activeSandboxes.get(taskId);
-  }
-
-  public getAntigravityVerification(taskId: string) {
-    const pending = this.verificationRetries.get(taskId);
-    if (!pending || pending.signal.aborted || pending.expiresAt <= Date.now()) return null;
-    return { challengeId: pending.challengeId, expiresAt: pending.expiresAt };
-  }
-
-  public retryAntigravityVerification(taskId: string, challengeId: string): boolean {
-    const pending = this.verificationRetries.get(taskId);
-    if (!pending || pending.challengeId !== challengeId || pending.signal.aborted || pending.expiresAt <= Date.now()) return false;
-    this.verificationRetries.delete(taskId);
-    pending.retry();
-    return true;
-  }
-
-  private async waitForAntigravityVerification(taskId: string, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
-    if (signal.aborted || timeoutMs <= 0) return false;
-    const expiresAt = Date.now() + timeoutMs;
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-    let stopWaiting = () => {};
-    try {
-      const retry = new Promise<boolean>((resolve) => {
-        stopWaiting = () => resolve(false);
-        deadline.addEventListener("abort", stopWaiting, { once: true });
-        this.verificationRetries.set(taskId, {
-          challengeId: crypto.randomUUID(),
-          expiresAt,
-          signal: deadline,
-          retry: () => resolve(true),
-        });
-      });
-      await this.updateStatus(taskId, "awaiting_verification", "Google requires account verification before Antigravity can run this turn.");
-      return await retry;
-    } finally {
-      deadline.removeEventListener("abort", stopWaiting);
-      this.verificationRetries.delete(taskId);
-    }
   }
 
   public queueFollowUp(taskId: string, prompt: string): { queued: boolean; message: string } {
@@ -531,17 +484,17 @@ export class TaskWorker {
       await this.updateStatus(taskId, "provisioning", "Allocating Firecracker microVM");
 
       // 2. Determine agent provider and credentials
-      const provider = task.harness ?? this.resolveProvider(task.model);
-      const isSampleHarness = provider === "antigravity" || provider === "opencode";
-      if (isSampleHarness !== isSampleRepo(task.repo)) {
-        throw new Error("Choose OpenCode or Google Antigravity for the Cloud Worker sample repository.");
+      const provider = resolveTaskProvider(task.model);
+      if (provider === "opencode" && (task.model !== DEFAULT_OPENCODE_MODEL || !task.repo.installationId)) {
+        throw new Error("OpenCode Go requires a supported model and a connected GitHub repository.");
       }
-      const credentials: TaskCredentials | { provider: SampleHarness } | null =
-        isSampleHarness ? { provider } : await this.resolveCredentials(provider, task.userId);
+      const credentials = await this.resolveCredentials(provider, task.userId);
       if (!credentials) {
         const errorMsg = provider === "claude"
           ? "Claude requires a Claude Console API key. Add it in Settings."
-          : "Please connect your ChatGPT account or add an OpenAI API key in Settings.";
+          : provider === "opencode"
+            ? "Connect your OpenCode Go account in Settings."
+            : "Please connect your ChatGPT account or add an OpenAI API key in Settings.";
         await this.repo.updateTask(taskId, {
           status: "failed",
           error: errorMsg,
@@ -558,15 +511,18 @@ export class TaskWorker {
       }
       const authentication = credentials.provider === "claude"
         ? { ...credentials, proxy: this.requireClaudeProxy() }
-        : credentials;
+        : credentials.provider === "opencode"
+          ? { ...credentials, ...this.requireOpenCode() }
+          : credentials;
 
       // 3. Provision isolated microVM
       const e2bApiKey = this.e2bApiKey || process.env.E2B_API_KEY;
       const taskSandbox = await SandboxManager.create({
         apiKey: e2bApiKey,
-        template: provider === "claude" ? CLAUDE_SANDBOX_TEMPLATE : provider === "opencode" ? this.openCodeTemplate : undefined,
+        template: authentication.provider === "opencode" ? authentication.template :
+          provider === "claude" ? CLAUDE_SANDBOX_TEMPLATE : undefined,
         allowPublicTraffic: provider === "claude" ? false : undefined,
-        timeoutMs: isSampleHarness ? this.maxSessionDurationMs : this.maxTaskDurationMs,
+        timeoutMs: provider === "opencode" ? this.maxSessionDurationMs : this.maxTaskDurationMs,
       });
       sandbox = taskSandbox;
 
@@ -589,37 +545,26 @@ export class TaskWorker {
       }
 
       // 4. Initialize workspace environment inside microVM
-      if (provider !== "opencode") {
-        await this.updateStatus(taskId, "cloning", "Preparing workspace and git environment");
-      }
+      await this.updateStatus(taskId, "cloning", "Preparing workspace and git environment");
       const initResult = await initWorkspace(sandbox);
       if (!initResult.firewallConfigured) {
         console.warn(`[task-worker] Warning: Egress firewall could not be applied in sandbox for task ${taskId}`);
       }
 
-      if (provider === "antigravity") {
-        await prepareAntigravity(sandbox);
-        controller.signal.throwIfAborted();
-        await this.updateStatus(taskId, "awaiting_auth", "Sign in to Google to start this Antigravity task.");
-        await signInToAntigravity(sandbox);
-        controller.signal.throwIfAborted();
-        if ((await this.repo.getTask(taskId))?.status === "cancelled") return;
-        await this.updateStatus(taskId, "cloning", "Preparing the sample repository");
-      } else if (provider === "opencode") {
-        await prepareOpenCode(sandbox);
-      }
-      if (isSampleHarness) {
-        controller.signal.throwIfAborted();
-        await initializeSampleWorkspace(sandbox);
-      } else {
-        await this.setupRepository(sandbox, task);
+      // Clone target repository or initialize clean git workspace
+      await this.setupRepository(sandbox, task);
+      if (authentication.provider === "opencode") {
+        const { owner, repo } = task.repo;
+        const resetRemote = await sandbox.exec(`git remote set-url origin "https://github.com/${owner}/${repo}.git"`);
+        if (resetRemote.exitCode !== 0) throw new Error("Could not prepare the repository remote for OpenCode.");
+        await prepareOpenCode(sandbox, authentication.proxy.baseUrl);
       }
 
       // 5. Switch to working branch
-      const currentBranch = await sandbox.exec("git rev-parse --abbrev-ref HEAD", { cwd: "/workspace" });
+      const currentBranch = await sandbox.exec("git rev-parse --abbrev-ref HEAD");
       if (currentBranch.stdout.trim() !== task.workingBranch) {
         const checkout = await sandbox.exec(`git checkout -B "${task.workingBranch}"`, { cwd: "/workspace" });
-        if (isSampleHarness && checkout.exitCode !== 0) throw new Error("Could not create the sample working branch.");
+        if (checkout.exitCode !== 0) throw new Error("Could not prepare the task working branch.");
       }
 
       if (controller.signal.aborted) {
@@ -638,14 +583,8 @@ export class TaskWorker {
       }
 
       // 6. Start agent execution loop (multi-turn follow-up loop)
-      const initialHead = await sandbox.exec("git rev-parse --verify HEAD", { cwd: "/workspace" });
-      const initialCommit = initialHead.stdout.trim();
-      const recoveryBase = initialHead.exitCode === 0 && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(initialCommit)
-        ? initialCommit
-        : "HEAD";
       let turn = 1;
       let currentPrompt = task.prompt;
-      let retryingVerification = false;
       let pullRequestUrl: string | undefined = task.pullRequestUrl;
       let lastFinalMessage: string | undefined;
       let totalInputTokens = 0;
@@ -658,7 +597,6 @@ export class TaskWorker {
         const sessionElapsed = Date.now() - sessionStart;
         const remainingSessionMs = this.maxSessionDurationMs - sessionElapsed;
         if (remainingSessionMs <= 60_000) {
-          if (retryingVerification) throw new Error("The sandbox expired before Antigravity could retry the turn. Start a new task.");
           console.warn(`[task-worker] Session time ceiling reached for ${taskId} (${Math.round(sessionElapsed / 60000)}m)`);
           await this.emitAndLog({
             type: "status",
@@ -671,35 +609,29 @@ export class TaskWorker {
         }
 
         // Update task state for the active turn
-        if (!retryingVerification) {
-          await this.repo.updateTask(taskId, {
-            currentTurn: turn,
-            status: "running",
-            queuedPrompt: undefined,
-            warmExpiresAt: undefined,
-          });
-        }
+        await this.repo.updateTask(taskId, {
+          currentTurn: turn,
+          status: "running",
+          queuedPrompt: undefined,
+          warmExpiresAt: undefined,
+        });
         await this.updateStatus(
           taskId,
           "running",
-          retryingVerification ? "Retrying the Antigravity turn" :
-            turn === 1 ? `Running ${provider} agent harness` : `Running follow-up turn ${turn}`,
+          turn === 1 ? `Running ${provider} agent harness` : `Running follow-up turn ${turn}`,
         );
-        if (!retryingVerification) {
-          await this.emitAndLog({
-            type: "turn_start",
-            taskId,
-            turn,
-            prompt: currentPrompt,
-            timestamp: Date.now(),
-          });
-        }
+        await this.emitAndLog({
+          type: "turn_start",
+          taskId,
+          turn,
+          prompt: currentPrompt,
+          timestamp: Date.now(),
+        });
 
         const stdoutParser = createStdoutEventParser(taskId, async (event) => {
           await this.emitAndLog(event);
         });
 
-        const isContinue = turn > 1 || retryingVerification;
         const runAgent = (agentAuth: AgentAuthentication) => AgentSession.create(taskSandbox, {
           ...agentAuth,
           model: provider === "claude" ? resolveClaudeModel(task.model) : task.model,
@@ -707,7 +639,7 @@ export class TaskWorker {
           workingBranch: task.workingBranch,
           baseBranch: task.repo.branch,
           signal: controller.signal,
-          isContinue,
+          isContinue: turn > 1,
           taskId,
           onEvent: async (events) => {
             for (const event of events) {
@@ -732,23 +664,18 @@ export class TaskWorker {
             });
             await stdoutParser.feed(data).catch(() => {});
           },
-        }).run(currentPrompt, { isContinue });
+        }).run(currentPrompt, { isContinue: turn > 1 });
 
         const result = authentication.provider === "claude"
           ? await authentication.proxy.withTurn(authentication.apiKey, remainingSessionMs, controller.signal, (connection) =>
               runAgent({ provider: "claude", claudeProxy: connection }),
             )
-          : await runAgent(authentication);
+          : authentication.provider === "opencode"
+            ? await authentication.proxy.withTurn(authentication.apiKey, taskId, remainingSessionMs, controller.signal,
+                (connection) => runAgent({ provider: "opencode", openCodeProxy: connection }),
+              )
+            : await runAgent(authentication);
         await stdoutParser.end().catch(() => {});
-        if (provider === "antigravity" && result.needsAntigravityVerification) {
-          if ((await this.repo.getTask(taskId))?.status === "cancelled") return;
-          const timeLeftMs = this.maxSessionDurationMs - (Date.now() - sessionStart) - 60_000;
-          const waitMs = Math.min(this.idleTimeoutMs, this.maxTaskDurationMs, timeLeftMs);
-          retryingVerification = await this.waitForAntigravityVerification(taskId, waitMs, controller.signal);
-          if (!retryingVerification) throw new Error("Google verification timed out. Start a new Antigravity task after verifying your account.");
-          continue;
-        }
-        retryingVerification = false;
         if (result.finalMessage) {
           lastFinalMessage = result.finalMessage;
         }
@@ -757,7 +684,7 @@ export class TaskWorker {
         // can only come from the owner's own record, so attribution is always safe.
         if (result.refreshedAuthJson && task.userId && credentials.provider === "codex") {
           await this.repo.saveAuthSession(
-            credentials.provider,
+            provider,
             result.refreshedAuthJson,
             task.userId,
             "subscription",
@@ -787,8 +714,6 @@ export class TaskWorker {
           return;
         }
 
-        if (isSampleHarness && (await this.repo.getTask(taskId))?.status === "cancelled") return;
-
         if (result.exitCode === 0) {
           const baseBranch = task.repo.branch || "main";
 
@@ -796,6 +721,7 @@ export class TaskWorker {
           await sandbox.exec("git add -A", { cwd: "/workspace" });
 
           // Commit staged changes if any exist
+          let changesCommitted = true;
           const stagedCheck = await sandbox.exec("git diff --cached --quiet", { cwd: "/workspace" });
           if (stagedCheck.exitCode !== 0) {
             const prMeta = await generatePullRequestMetadata({
@@ -812,21 +738,15 @@ export class TaskWorker {
             );
             if (commitResult.exitCode !== 0) {
               const safeMsg = (prMeta.title || "update from agent").replace(/["$`\\]/g, "");
-              const fallbackCommit = await sandbox.exec(`git commit -m "${safeMsg}"`, { cwd: "/workspace" });
-              if (fallbackCommit.exitCode !== 0) {
-                const workingDiff = await sandbox.exec(`git diff "${baseBranch}" -- || git diff "${recoveryBase}" --`, { cwd: "/workspace" });
-                if (workingDiff.exitCode === 0) {
-                  await this.repo.updateTask(taskId, { diff: workingDiff.stdout, tokenUsage: cumulativeUsage });
-                  await this.emitAndLog({ type: "diff", taskId, diff: workingDiff.stdout, timestamp: Date.now() });
-                }
-                throw new Error("Could not commit the agent's changes.");
-              }
+              const fallback = await sandbox.exec(`git commit -m "${safeMsg}"`, { cwd: "/workspace" });
+              changesCommitted = fallback.exitCode === 0;
             }
           }
 
           // Capture cumulative diff against base branch
           let finalDiff: string | undefined;
-          const branchDiffResult = await sandbox.exec(`git diff "${baseBranch}...HEAD"`, { cwd: "/workspace" });
+          const diffRef = changesCommitted ? `${baseBranch}...HEAD` : baseBranch;
+          const branchDiffResult = await sandbox.exec(`git diff "${diffRef}" --`, { cwd: "/workspace" });
           if (branchDiffResult.exitCode === 0) {
             finalDiff = branchDiffResult.stdout;
           } else {
@@ -857,8 +777,18 @@ export class TaskWorker {
           if (task.repo.installationId && this.tokenManager?.isConfigured() && hasDiff) {
             try {
               const pushToken = await this.repositoryToken(task, task.repo.installationId);
-              const freshPushUrl = `https://x-access-token:${pushToken}@github.com/${task.repo.owner}/${task.repo.repo}.git`;
-              await sandbox.exec(`git remote set-url origin "${freshPushUrl}"`, { cwd: "/workspace" });
+              let pushEnv: Record<string, string> | undefined;
+              if (provider === "opencode") {
+                const credentials = Buffer.from(`x-access-token:${pushToken}`).toString("base64");
+                pushEnv = {
+                  GIT_CONFIG_COUNT: "1",
+                  GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+                  GIT_CONFIG_VALUE_0: `Authorization: Basic ${credentials}`,
+                };
+              } else {
+                const freshPushUrl = `https://x-access-token:${pushToken}@github.com/${task.repo.owner}/${task.repo.repo}.git`;
+                await sandbox.exec(`git remote set-url origin "${freshPushUrl}"`, { cwd: "/workspace" });
+              }
 
               await this.emitAndLog({
                 type: "status",
@@ -870,7 +800,7 @@ export class TaskWorker {
 
               const pushResult = await sandbox.exec(
                 `git push -u origin "${task.workingBranch}"`,
-                { cwd: "/workspace", timeoutMs: 60_000 },
+                { cwd: "/workspace", timeoutMs: 60_000, env: pushEnv },
               );
 
               if (pushResult.exitCode === 0 || pushResult.stderr.includes("Everything up-to-date")) {
@@ -1060,7 +990,6 @@ export class TaskWorker {
         });
       }
     } catch (err) {
-      if (isSampleRepo(task.repo) && (await this.repo.getTask(taskId))?.status === "cancelled") return;
       if (controller.signal.aborted) {
         if (isTimedOut) {
           const timeoutMsg = `Task timed out after ${Math.round(this.maxTaskDurationMs / 1000)}s`;
@@ -1158,13 +1087,11 @@ export class TaskWorker {
   }
 
 
-  private resolveProvider(model: string): AgentProvider {
-    const lower = model.toLowerCase();
-    if (lower.includes("claude") || lower.includes("anthropic")) {
-      return "claude";
+  private requireOpenCode() {
+    if (!this.openCode) {
+      throw new Error("OpenCode Go requires a larger E2B template and an HTTPS control-plane URL.");
     }
-    // Default to OpenAI Codex
-    return "codex";
+    return this.openCode;
   }
 
   private requireClaudeProxy(): ClaudeInferenceProxy {
@@ -1193,6 +1120,10 @@ export class TaskWorker {
 
     if (provider === "claude") {
       const apiKey = ClaudeApiKeySchema.safeParse(userRecord.authJson);
+      return userRecord.authMode === "api_key" && apiKey.success ? { provider, apiKey: apiKey.data } : null;
+    }
+    if (provider === "opencode") {
+      const apiKey = OpenCodeGoKeySchema.safeParse(userRecord.authJson);
       return userRecord.authMode === "api_key" && apiKey.success ? { provider, apiKey: apiKey.data } : null;
     }
     if (userRecord.authMode === "api_key") {
@@ -1242,6 +1173,10 @@ export class TaskWorker {
         await sandbox.exec(`git checkout "${baseCommit}"`, { cwd: "/workspace" });
       }
       return;
+    }
+
+    if (resolveTaskProvider(task.model) === "opencode") {
+      throw new Error("Could not clone the connected GitHub repository.");
     }
 
     // Fallback for test environments or offline repos: ensure /workspace is a valid git repository

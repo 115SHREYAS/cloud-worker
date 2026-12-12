@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const ConnectedProviderSchema = z.enum(["codex", "claude", "opencode"]);
+export type ConnectedProvider = z.infer<typeof ConnectedProviderSchema>;
+
 export const AuthModeSchema = z.enum(["subscription", "api_key"]);
 export type AuthMode = z.infer<typeof AuthModeSchema>;
 
@@ -30,6 +33,11 @@ export const ClaudeApiKeySchema = z.string().trim().regex(
   "Enter a Claude Console API key.",
 );
 
+export const OpenCodeGoKeySchema = z.string().trim().regex(
+  /^oc_sk_[A-Za-z0-9_-]+$/,
+  "Enter an OpenCode Console API key from a workspace with an active Go plan.",
+).max(512);
+
 export const SaveCredentialsInputSchema = z.discriminatedUnion("provider", [
   z.object({
     provider: z.literal("codex"),
@@ -40,6 +48,11 @@ export const SaveCredentialsInputSchema = z.discriminatedUnion("provider", [
     provider: z.literal("claude"),
     authMode: z.literal("api_key"),
     credential: ClaudeApiKeySchema,
+  }),
+  z.object({
+    provider: z.literal("opencode"),
+    authMode: z.literal("api_key"),
+    credential: OpenCodeGoKeySchema,
   }),
 ]);
 
@@ -54,7 +67,7 @@ export const UpdateOnboardingInputSchema = z.object({
 export type UpdateOnboardingInput = z.infer<typeof UpdateOnboardingInputSchema>;
 
 export const ConfiguredProviderSchema = z.object({
-  provider: z.enum(["codex", "claude"]),
+  provider: ConnectedProviderSchema,
   authMode: AuthModeSchema,
   updatedAt: z.string(),
 });

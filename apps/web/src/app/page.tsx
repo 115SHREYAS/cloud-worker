@@ -2,11 +2,9 @@
 
 import { useEffect, useState, useCallback, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { SAMPLE_REPO, SampleHarnessSchema } from "@cloud-worker/shared";
-import type { Task, UserPublicProfile, CreateTaskInput, SampleHarness } from "@cloud-worker/shared";
+import type { Task, UserPublicProfile, CreateTaskInput } from "@cloud-worker/shared";
 import {
   fetchTasks,
-  fetchSampleHarnesses,
   getCurrentUser,
   createTask,
   fetchGitHubRepositories,
@@ -63,8 +61,6 @@ export default function DashboardPage() {
   // Repositories state: null by default per user specification
   const [availableRepos, setAvailableRepos] = useState<InstalledRepoItem[]>([]);
   const [selectedRepo, setSelectedRepo] = useState<SelectedRepoRef | null>(null);
-  const [sampleHarnesses, setSampleHarnesses] = useState<SampleHarness[]>(["antigravity"]);
-  const [initialSampleHarness, setInitialSampleHarness] = useState<SampleHarness>();
 
   const loadTasks = useCallback(async () => {
     setIsLoading(true);
@@ -98,20 +94,15 @@ export default function DashboardPage() {
         if (user) {
           setCurrentUser(user);
 
+          // Fresh signups go through guided setup (agent credentials + GitHub App
+          // install) before the workspace is usable — without this they land in an
+          // empty workspace with no repositories and no clear next step.
           if (user.onboardingCompleted !== true) {
             router.push("/onboarding");
             return;
           }
 
           const returnUrl = new URL(window.location.href);
-          const sample = returnUrl.searchParams.get("sample");
-          const requestedHarness = SampleHarnessSchema.safeParse(sample);
-          if (sample === "1" || requestedHarness.success) {
-            setSelectedRepo(SAMPLE_REPO);
-            if (requestedHarness.success) setInitialSampleHarness(requestedHarness.data);
-            returnUrl.searchParams.delete("sample");
-            window.history.replaceState(null, "", returnUrl);
-          }
           if (returnUrl.searchParams.get("settings") === "repositories") {
             setSettingsTab("repositories");
             returnUrl.searchParams.delete("settings");
@@ -119,13 +110,7 @@ export default function DashboardPage() {
           }
 
           // Load tasks and connected repositories for user
-          await Promise.all([
-            loadTasks(),
-            loadRepositories(),
-            fetchSampleHarnesses().then((harnesses) => {
-              if (!ignore && harnesses.length > 0) setSampleHarnesses(harnesses);
-            }).catch(() => {}),
-          ]);
+          await Promise.all([loadTasks(), loadRepositories()]);
         } else {
           setCurrentUser(null);
         }
@@ -318,8 +303,6 @@ export default function DashboardPage() {
             <T3TaskComposer
               selectedRepo={selectedRepo}
               availableRepos={availableRepos}
-              sampleHarnesses={sampleHarnesses}
-              initialSampleHarness={initialSampleHarness}
               onSelectRepo={(r) => setSelectedRepo(r)}
               onClearRepo={() => setSelectedRepo(null)}
               onSubmit={handleCreateTask}
