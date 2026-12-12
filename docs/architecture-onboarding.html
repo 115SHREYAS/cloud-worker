@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cloud Worker: Architecture Specification and Developer Onboarding</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --card-bg: #0d0d11;
+      --surface: #14141b;
+      --border: #262631;
+      --border-focus: #3f3f50;
+      --text: #f4f4f7;
+      --text-muted: #9494a8;
+      --accent: #38bdf8;
+      --accent-muted: #0284c7;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.6;
+      padding: 32px 16px 80px;
+    }
+
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 24px;
+      margin-bottom: 32px;
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      margin-bottom: 12px;
+    }
+
+    h1 {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+      margin-bottom: 8px;
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+      padding: 12px 16px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+
+    .meta-item {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .meta-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .meta-val {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    nav.toc {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 16px 20px;
+      margin-bottom: 36px;
+    }
+
+    nav.toc h2 {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+
+    nav.toc ol {
+      padding-left: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 6px 24px;
+    }
+
+    nav.toc a {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 13px;
+    }
+
+    nav.toc a:hover {
+      text-decoration: underline;
+    }
+
+    section {
+      margin-bottom: 44px;
+    }
+
+    h2 {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: #ffffff;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    h3 {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      margin: 20px 0 10px;
+    }
+
+    p {
+      margin-bottom: 12px;
+      color: var(--text);
+    }
+
+    ul, ol {
+      margin-bottom: 14px;
+      padding-left: 20px;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 3px;
+      color: #38bdf8;
+    }
+
+    pre {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      margin: 14px 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #e4e4e7;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 20px;
+      font-size: 12.5px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+
+    th, td {
+      padding: 9px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      background: var(--surface);
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    .callout {
+      border-left: 3px solid var(--accent);
+      background: var(--card-bg);
+      padding: 12px 16px;
+      border-radius: 0 6px 6px 0;
+      margin: 16px 0;
+      font-size: 13px;
+    }
+
+    .callout.warn {
+      border-left-color: var(--amber);
+    }
+
+    .callout.green {
+      border-left-color: var(--green);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+      margin: 16px 0;
+    }
+
+    .panel {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 16px;
+    }
+
+    .panel h4 {
+      font-size: 13px;
+      font-weight: 600;
+      color: #ffffff;
+      margin-bottom: 8px;
+    }
+
+    .svg-container {
+      background: #060608;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      margin: 20px 0;
+      overflow-x: auto;
+    }
+
+    svg text {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, sans-serif;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 20px;
+      color: var(--text-muted);
+      font-size: 11px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <span class="badge">Architecture &amp; Engineering Specification</span>
+      <h1>Cloud Worker: System Architecture and Onboarding Guide</h1>
+      <p style="color: var(--text-muted); margin-bottom: 0;">
+        Technical manual and system reference for software engineers joining the Cloud Worker project.
+      </p>
+
+      <div class="meta-grid">
+        <div class="meta-item">
+          <span class="meta-label">System Type</span>
+          <span class="meta-val">Autonomous Cloud Coding Platform</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Sandbox Engine</span>
+          <span class="meta-val">Firecracker MicroVM (E2B v2)</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Harnesses</span>
+          <span class="meta-val">OpenAI Codex / Claude Code CLI</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Control Plane</span>
+          <span class="meta-val">Bun v1.2+ / Next.js 16 App Router</span>
+        </div>
+      </div>
+    </header>
+
+    <nav class="toc">
+      <h2>Table of Contents</h2>
+      <ol>
+        <li><a href="#overview">1. Core Philosophy and Architectural Pillars</a></li>
+        <li><a href="#diagram">2. End-to-End System Architecture Diagram</a></li>
+        <li><a href="#monorepo">3. Monorepo Topology and Boundaries</a></li>
+        <li><a href="#lifecycle">4. MicroVM Lifecycle and Multi-Turn Execution</a></li>
+        <li><a href="#streaming">5. Real-Time Streaming and Event Dispatch</a></li>
+        <li><a href="#fallbacks">6. Zero-Config Fallback Subsystems</a></li>
+        <li><a href="#onboarding">7. Local Setup, Workflows, and Test Commands</a></li>
+      </ol>
+    </nav>
+
+    <!-- SECTION 1 -->
+    <section id="overview">
+      <h2>1. Core Philosophy and Architectural Pillars</h2>
+      <p>
+        Cloud Worker is an autonomous coding agent platform designed to run software engineering tasks against Git repositories in isolated cloud microVMs. Unlike typical agent setups that make dozens of expensive per-token API calls from a web server and execute code via remote shell relays, Cloud Worker operates on four core principles:
+      </p>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h4 style="color: var(--accent);">1. In-VM Subscription Harness</h4>
+          <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 0;">
+            The agent runs official CLI binaries (<code>@openai/codex</code> and <code>@anthropic-ai/claude-code</code>) directly inside the customer's isolated Firecracker microVM. By injecting user subscription tokens (ChatGPT Plus/Pro/Team, Claude Pro/Team/Max), high-turn coding sessions run under flat monthly quotas rather than per-token metered rates.
+          </p>
+        </div>
+        <div class="panel">
+          <h4 style="color: var(--green);">2. NVMe Speed &amp; Hard Isolation</h4>
+          <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 0;">
+            The CLI harness interacts with the guest filesystem over local NVMe block storage with zero-latency bash execution. Repositories, compilers, test runners, and untrusted packages run within a dedicated hardware-isolated Firecracker microVM, not on the host server.
+          </p>
+        </div>
+        <div class="panel">
+          <h4 style="color: var(--amber);">3. Multi-Turn Warm Standby</h4>
+          <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 0;">
+            MicroVMs stay warm in memory for up to 10 minutes following turn completion. If the user submits follow-up prompts or queues tasks during an active run, the worker resumes execution without re-provisioning or re-cloning. An absolute 55-minute ceiling prevents sandbox timeout collisions.
+          </p>
+        </div>
+        <div class="panel">
+          <h4 style="color: var(--purple);">4. Prompt Caching via Session Resume</h4>
+          <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 0;">
+            Follow-up turns reuse persistent state files (<code>codex.resumeThread</code> and Claude <code>options.resume</code>). Replaying prior context hits Anthropic and OpenAI prompt prefix caching, speeding up inference and reducing token consumption on subsequent iterations.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: DIAGRAM -->
+    <section id="diagram">
+      <h2>2. End-to-End System Architecture Diagram</h2>
+      <p>
+        The following diagram details the interaction between the Next.js web client, the Bun control plane, real-time message buses, external authentication systems, and the isolated Firecracker microVM guest layer:
+      </p>
+
+      <div class="svg-container">
+        <svg viewBox="0 0 1020 780" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" style="display:block;">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+            </marker>
+            <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+            </marker>
+            <marker id="arrow-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#a855f7" />
+            </marker>
+            <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+            </marker>
+          </defs>
+
+          <!-- LAYER 1: CLIENT -->
+          <g id="client-layer">
+            <rect x="20" y="20" width="980" height="110" rx="6" fill="#0d0d12" stroke="#262631" stroke-width="1.5" />
+            <text x="35" y="44" fill="#38bdf8" font-size="11" font-weight="700" letter-spacing="1">CLIENT TIER: APPS/WEB (NEXT.JS 16 &amp; TURBOPACK - PORT 3000)</text>
+
+            <rect x="35" y="58" width="220" height="58" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="45" y="80" fill="#ffffff" font-size="12" font-weight="600">TaskComposer Dock</text>
+            <text x="45" y="98" fill="#888899" font-size="10">Prompt, Model, Multi-turn Input</text>
+
+            <rect x="270" y="58" width="225" height="58" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="280" y="80" fill="#ffffff" font-size="12" font-weight="600">TerminalView (xterm.js)</text>
+            <text x="280" y="98" fill="#888899" font-size="10">Live ANSI stdout/stderr Stream</text>
+
+            <rect x="510" y="58" width="230" height="58" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="520" y="80" fill="#ffffff" font-size="12" font-weight="600">DiffViewer &amp; Timeline</text>
+            <text x="520" y="98" fill="#888899" font-size="10">Git Diffs &amp; Structured Steps</text>
+
+            <rect x="755" y="58" width="230" height="58" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="765" y="80" fill="#ffffff" font-size="12" font-weight="600">useTaskStream Hook</text>
+            <text x="765" y="98" fill="#888899" font-size="10">SSE Client &amp; Replay Deduplication</text>
+          </g>
+
+          <!-- HTTP & SSE FLOW ARROWS BETWEEN CLIENT & SERVER -->
+          <path d="M 145 116 L 145 168" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#arrow)" />
+          <text x="150" y="146" fill="#38bdf8" font-size="9">(1) POST /api/tasks</text>
+
+          <path d="M 870 168 L 870 116" stroke="#10b981" stroke-width="1.5" marker-end="url(#arrow-green)" />
+          <text x="875" y="146" fill="#10b981" font-size="9">(7) SSE Stream (task:events)</text>
+
+          <!-- LAYER 2: CONTROL PLANE -->
+          <g id="server-layer">
+            <rect x="20" y="170" width="980" height="175" rx="6" fill="#0d0d12" stroke="#262631" stroke-width="1.5" />
+            <text x="35" y="194" fill="#10b981" font-size="11" font-weight="700" letter-spacing="1">CONTROL PLANE: APPS/SERVER (BUN RUNTIME - PORT 3001)</text>
+
+            <rect x="35" y="208" width="180" height="120" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="45" y="230" fill="#ffffff" font-size="12" font-weight="600">HTTP &amp; SSE Router</text>
+            <text x="45" y="248" fill="#888899" font-size="10">server.ts</text>
+            <text x="45" y="270" fill="#9494a8" font-size="10">- /api/tasks (CRUD)</text>
+            <text x="45" y="286" fill="#9494a8" font-size="10">- /api/tasks/:id/stream</text>
+            <text x="45" y="302" fill="#9494a8" font-size="10">- Provider Auth Relay</text>
+
+            <rect x="230" y="208" width="220" height="120" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="240" y="230" fill="#ffffff" font-size="12" font-weight="600">TaskWorker &amp; Queue</text>
+            <text x="240" y="248" fill="#888899" font-size="10">task-worker.ts / task-queue.ts</text>
+            <text x="240" y="270" fill="#9494a8" font-size="10">- BullMQ / Direct Queue</text>
+            <text x="240" y="286" fill="#9494a8" font-size="10">- 10m Warm Standby Resolver</text>
+            <text x="240" y="302" fill="#9494a8" font-size="10">- 55m Hard Session Guard</text>
+
+            <rect x="465" y="208" width="170" height="120" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="475" y="230" fill="#ffffff" font-size="12" font-weight="600">Event Bus</text>
+            <text x="475" y="248" fill="#888899" font-size="10">event-bus.ts</text>
+            <text x="475" y="270" fill="#9494a8" font-size="10">- Redis Pub/Sub</text>
+            <text x="475" y="286" fill="#9494a8" font-size="10">- MemoryEventBus (fallback)</text>
+            <text x="475" y="302" fill="#9494a8" font-size="10">- Ring Buffer Replay</text>
+
+            <rect x="650" y="208" width="170" height="120" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="660" y="230" fill="#ffffff" font-size="12" font-weight="600">GitHub &amp; PR Engine</text>
+            <text x="660" y="248" fill="#888899" font-size="10">github/token-manager.ts</text>
+            <text x="660" y="270" fill="#9494a8" font-size="10">- App Installation Tokens</text>
+            <text x="660" y="286" fill="#9494a8" font-size="10">- Automated PR Generator</text>
+            <text x="660" y="302" fill="#9494a8" font-size="10">- PAT / Demo Fallback</text>
+
+            <rect x="835" y="208" width="150" height="120" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="845" y="230" fill="#ffffff" font-size="12" font-weight="600">Persistence</text>
+            <text x="845" y="248" fill="#888899" font-size="10">db/repository.ts</text>
+            <text x="845" y="270" fill="#9494a8" font-size="10">- PostgreSQL + Drizzle</text>
+            <text x="845" y="286" fill="#9494a8" font-size="10">- Memory Repo (fallback)</text>
+            <text x="845" y="302" fill="#9494a8" font-size="10">- Encrypted Auth Store</text>
+          </g>
+
+          <!-- FLOW ARROWS: CONTROL PLANE TO SANDBOX -->
+          <path d="M 280 345 L 280 395" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#arrow)" />
+          <text x="285" y="375" fill="#38bdf8" font-size="9">(2) Provision VM &amp; Inject Auth</text>
+
+          <path d="M 430 395 L 430 345" stroke="#10b981" stroke-width="1.5" marker-end="url(#arrow-green)" />
+          <text x="435" y="375" fill="#10b981" font-size="9">(6) In-VM Stream &amp; Token Usage</text>
+
+          <path d="M 735 345 L 735 395" stroke="#purple" stroke-width="1.5" marker-end="url(#arrow-purple)" />
+          <text x="740" y="375" fill="#a855f7" font-size="9">(8) Push Working Branch &amp; Create PR</text>
+
+          <!-- LAYER 3: ISOLATED FIRECRACKER MICROVM -->
+          <g id="sandbox-layer">
+            <rect x="20" y="400" width="980" height="360" rx="6" fill="#0b0b10" stroke="#f59e0b" stroke-width="1.5" />
+            <text x="35" y="424" fill="#f59e0b" font-size="11" font-weight="700" letter-spacing="1">ISOLATED GUEST TIER: E2B FIRECRACKER MICROVM (PACKAGES/SANDBOX)</text>
+
+            <!-- NETFILTER SECURITY BOUNDARY -->
+            <rect x="35" y="438" width="950" height="42" rx="4" fill="#1a140a" stroke="#d97706" />
+            <text x="45" y="456" fill="#fbbf24" font-size="11" font-weight="600">Egress Firewall (iptables / init-workspace.ts):</text>
+            <text x="45" y="472" fill="#d4d4d8" font-size="10">ALLOW: github.com, npmjs.org, pypi.org, api.openai.com, api.anthropic.com | BLOCK: 169.254.169.254 (Cloud Metadata), RFC1918 Private Subnets</text>
+
+            <!-- SUB-BOX 1: CREDENTIALS & SESSIONS -->
+            <rect x="35" y="492" width="280" height="250" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="45" y="512" fill="#ffffff" font-size="12" font-weight="600">Subscription Token Injection</text>
+            <text x="45" y="530" fill="#888899" font-size="10">Injected by AgentSession.run()</text>
+            <text x="45" y="555" fill="#e4e4e7" font-size="10">Codex: <code>/root/.codex/auth.json</code></text>
+            <text x="45" y="575" fill="#e4e4e7" font-size="10">Claude: <code>/root/.claude.json</code></text>
+            <text x="45" y="600" fill="#9494a8" font-size="10">Session Persistence Files:</text>
+            <text x="45" y="620" fill="#38bdf8" font-size="10">.cloud-worker/codex-thread-id</text>
+            <text x="45" y="638" fill="#38bdf8" font-size="10">.cloud-worker/claude-session-id</text>
+            <text x="45" y="665" fill="#a855f7" font-size="10">Refreshed OAuth capture after run</text>
+            <text x="45" y="682" fill="#a855f7" font-size="10">Saved back to control plane DB</text>
+
+            <!-- SUB-BOX 2: IN-VM CLI HARNESS RUNNERS -->
+            <rect x="330" y="492" width="310" height="250" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="340" y="512" fill="#ffffff" font-size="12" font-weight="600">In-VM Agent Harness Engine</text>
+            <text x="340" y="530" fill="#888899" font-size="10">agent-session.ts / codex-runner.mjs</text>
+
+            <rect x="340" y="542" width="290" height="60" rx="3" fill="#1b1b26" stroke="#444458" />
+            <text x="350" y="560" fill="#38bdf8" font-size="11" font-weight="600">OpenAI Codex SDK Runner (Primary)</text>
+            <text x="350" y="576" fill="#888899" font-size="10"><code>codex.resumeThread()</code> / Structured Events</text>
+            <text x="350" y="592" fill="#10b981" font-size="9">Fallback: <code>codex exec --dangerously-bypass-sandbox</code></text>
+
+            <rect x="340" y="612" width="290" height="60" rx="3" fill="#1b1b26" stroke="#444458" />
+            <text x="350" y="630" fill="#a855f7" font-size="11" font-weight="600">Claude Code SDK Runner (Primary)</text>
+            <text x="350" y="646" fill="#888899" font-size="10"><code>options.resume</code> / Structured JSON Events</text>
+            <text x="350" y="662" fill="#10b981" font-size="9">Fallback: <code>claude -c -p --dangerously-skip-permissions</code></text>
+
+            <text x="340" y="695" fill="#f59e0b" font-size="10">Zero-latency NVMe filesystem &amp; bash execution</text>
+            <text x="340" y="710" fill="#9494a8" font-size="10">Direct stdout demuxing &amp; StreamEvent parsing</text>
+
+            <!-- SUB-BOX 3: WORKSPACE & REPO -->
+            <rect x="655" y="492" width="330" height="250" rx="4" fill="#14141c" stroke="#333344" />
+            <text x="665" y="512" fill="#ffffff" font-size="12" font-weight="600">Workspace &amp; Git Repository</text>
+            <text x="665" y="530" fill="#888899" font-size="10">Directory: /workspace</text>
+
+            <text x="665" y="555" fill="#e4e4e7" font-size="10">Working Branch: <code>agent/patch-&lt;taskId&gt;</code></text>
+            <text x="665" y="575" fill="#e4e4e7" font-size="10">Base Branch: <code>main</code> or <code>master</code></text>
+            <text x="665" y="595" fill="#888899" font-size="10">Ephemeral Git Identity &amp; App Token</text>
+
+            <rect x="665" y="612" width="310" height="50" rx="3" fill="#1b1b26" stroke="#444458" />
+            <text x="675" y="630" fill="#10b981" font-size="11" font-weight="600">Safe Staged Commit Pipeline</text>
+            <text x="675" y="648" fill="#888899" font-size="9"><code>echo "$b64" | base64 -d | git commit -F -</code></text>
+
+            <text x="665" y="682" fill="#9494a8" font-size="10">Cumulative branch diff: <code>git diff base...HEAD</code></text>
+            <text x="665" y="700" fill="#9494a8" font-size="10">Preserved workspace state across turns</text>
+            <text x="665" y="718" fill="#10b981" font-size="10">Warm standby for 10 minutes after exit 0</text>
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <!-- SECTION 3: MONOREPO -->
+    <section id="monorepo">
+      <h2>3. Monorepo Topology and Package Boundaries</h2>
+      <p>
+        The repository is organized as a Turborepo monorepo with pnpm workspaces. Application code is strictly decoupled from domain contracts and sandbox primitives:
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 18%;">Package / App</th>
+            <th style="width: 15%;">Runtime</th>
+            <th style="width: 25%;">Primary Responsibilities</th>
+            <th style="width: 42%;">Key Files and Components</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>packages/shared</code></td>
+            <td>TypeScript (Universal)</td>
+            <td>Single source of truth for domain types, Zod schemas, stream contracts, and SDK event mappers.</td>
+            <td>
+              <code>task.ts</code> (TaskRecord, TaskStatus)<br>
+              <code>events.ts</code> (StreamEvent discriminated union)<br>
+              <code>codex-sdk.ts</code> &amp; <code>claude-sdk.ts</code> (SDK line parsing &amp; usage)
+            </td>
+          </tr>
+          <tr>
+            <td><code>packages/sandbox</code></td>
+            <td>Bun / Node (E2B SDK)</td>
+            <td>MicroVM orchestration, network firewall setup, in-VM SDK script injection, and AgentSession execution.</td>
+            <td>
+              <code>sandbox.ts</code> (SandboxManager wrap over E2B v2)<br>
+              <code>agent-session.ts</code> (CLI/SDK runner dispatcher)<br>
+              <code>init-workspace.ts</code> (Firewall and tools verification)<br>
+              <code>agent/codex-runner.mjs</code> &amp; <code>claude-runner.mjs</code>
+            </td>
+          </tr>
+          <tr>
+            <td><code>apps/server</code></td>
+            <td>Bun v1.2+</td>
+            <td>Control plane backend, HTTP REST endpoints, Server-Sent Events broadcaster, task queue, and GitHub App relay.</td>
+            <td>
+              <code>server.ts</code> (Route dispatcher &amp; SSE handler)<br>
+              <code>queue/task-worker.ts</code> (Multi-turn orchestrator)<br>
+              <code>auth/provider-auth-relay.ts</code> (OAuth &amp; credential detector)<br>
+              <code>github/token-manager.ts</code> &amp; <code>pull-request.ts</code>
+            </td>
+          </tr>
+          <tr>
+            <td><code>apps/web</code></td>
+            <td>Next.js 16 (App Router)</td>
+            <td>Developer dashboard, real-time streaming terminal, git diff visualizer, and multi-turn prompt dock.</td>
+            <td>
+              <code>app/page.tsx</code> (Main workspace layout)<br>
+              <code>hooks/useTaskStream.ts</code> (SSE consumer &amp; event buffer)<br>
+              <code>components/TerminalView.tsx</code> (xterm.js ANSI console)<br>
+              <code>components/DiffViewer.tsx</code> &amp; <code>AgentTimeline.tsx</code>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout">
+        <strong>Contract-First Development Rule:</strong> Always modify schemas and types in <code>packages/shared</code> first. Verify backwards compatibility by running <code>bun test packages/shared/src/contracts.test.ts</code> before making updates to <code>apps/server</code> or <code>apps/web</code>.
+      </div>
+    </section>
+
+    <!-- SECTION 4: LIFECYCLE -->
+    <section id="lifecycle">
+      <h2>4. MicroVM Lifecycle and Multi-Turn Execution</h2>
+      <p>
+        The execution cycle of a coding task follows a deterministic state machine orchestrated by <code>TaskWorker</code> in <code>apps/server/src/queue/task-worker.ts</code>:
+      </p>
+
+      <ol>
+        <li>
+          <strong>Task Admission (Pending):</strong> The client dispatches <code>POST /api/tasks</code>. The server validates parameters with Zod, writes a <code>pending</code> record to the task repository, publishes the initial status to the EventBus, and pushes the job to <code>TaskQueue</code>.
+        </li>
+        <li>
+          <strong>Credential Resolution:</strong> Before touching the sandbox, the worker resolves auth credentials. It checks for user subscription tokens stored in <code>claude_auth_sessions</code> (or host-detected files) or an API key fallback. If no credentials exist, the task fails immediately with actionable instructions.
+        </li>
+        <li>
+          <strong>MicroVM Allocation (Provisioning):</strong> The worker calls <code>SandboxManager.create()</code> to provision an isolated Firecracker microVM via E2B. The allocated <code>sandboxId</code> is recorded on the task record.
+        </li>
+        <li>
+          <strong>Environment &amp; Firewall Initialization:</strong> <code>initWorkspace</code> applies network isolation rules inside the VM via <code>iptables</code>. It drops traffic to <code>169.254.169.254</code> (AWS/GCP metadata) and RFC1918 subnets while whitelisting GitHub, package registries, and model provider endpoints.
+        </li>
+        <li>
+          <strong>Git Setup (Cloning):</strong> The target repository is cloned into <code>/workspace</code> using an ephemeral GitHub installation token or user credentials. A task-isolated branch is checked out: <code>git checkout -B agent/patch-&lt;taskId&gt;</code>.
+        </li>
+        <li>
+          <strong>In-VM Execution Loop (Turn 1):</strong> 
+          <ul>
+            <li>The prompt is written to <code>/tmp/.agent-prompt-&lt;id&gt;.txt</code> to prevent dirtying the git status.</li>
+            <li>Stored subscription tokens are injected into <code>/root/.codex/auth.json</code> or <code>/root/.claude.json</code>.</li>
+            <li>The worker spawns the in-VM SDK runner (e.g. <code>codex-runner.mjs</code>). The runner runs directly against local NVMe storage and streams structured JSON lines to stdout.</li>
+            <li>The server demuxes raw output into <code>StreamEvent</code> objects (<code>thought</code>, <code>tool_call</code>, <code>tool_result</code>, <code>stdout</code>, <code>stderr</code>) and broadcasts them via the EventBus.</li>
+          </ul>
+        </li>
+        <li>
+          <strong>Staged Commit &amp; PR Creation:</strong> If the agent exits with code 0:
+          <ul>
+            <li>Changes are staged via <code>git add -A</code>.</li>
+            <li>A structured commit message is generated and piped via base64: <code>echo "$b64" | base64 -d | git commit -F -</code>. This avoids temporary file permission collisions on Linux.</li>
+            <li>The branch is pushed to GitHub, and an automated PR is opened (or updated on later turns).</li>
+          </ul>
+        </li>
+        <li>
+          <strong>Warm Standby &amp; Queue Resolution:</strong> 
+          <ul>
+            <li>If the user queued a prompt while Turn 1 was executing, the worker pops it from <code>pendingPrompts</code> and immediately triggers Turn 2.</li>
+            <li>Otherwise, the task transitions to <code>waiting_input</code> with <code>warmExpiresAt = now + 10m</code>. The VM remains warm in memory.</li>
+            <li>If the user submits a follow-up prompt before expiration, the promise resolves and execution resumes.</li>
+            <li>If the user clicks "Finish" or the 10-minute timer expires, the loop terminates cleanly.</li>
+          </ul>
+        </li>
+        <li>
+          <strong>Session Ceiling &amp; VM Teardown:</strong> A hard 55-minute ceiling guards against E2B's 1-hour microVM limit. When the task completes or times out, <code>sandbox.destroy()</code> terminates the microVM. Refreshed OAuth tokens are saved back to the database.
+        </li>
+      </ol>
+
+      <div class="callout warn">
+        <strong>Session Continuation Rule:</strong> On turn 2 and above, <code>AgentSession.run</code> executes with <code>isContinue: true</code>. For Codex, it resumes the thread via <code>codex.resumeThread(threadId)</code>. For Claude, it sets <code>options.resume = sessionId</code>. This avoids re-sending previous chat history manually and triggers server-side prompt prefix caching.
+      </div>
+    </section>
+
+    <!-- SECTION 5: STREAMING -->
+    <section id="streaming">
+      <h2>5. Real-Time Streaming and Event Dispatch</h2>
+      <p>
+        The observability pipeline bridges low-level VM execution and the web dashboard through a decoupled publisher-subscriber architecture:
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 16%;">Event Type</th>
+            <th style="width: 20%;">Payload Schema</th>
+            <th style="width: 32%;">Origin &amp; Trigger</th>
+            <th style="width: 32%;">UI Component Handling</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>status</code></td>
+            <td><code>{ status, message }</code></td>
+            <td>Lifecycle state transitions (provisioning, cloning, running, waiting_input, completed, failed).</td>
+            <td>Header status pills, timeline cards, and TaskSidebar indicators.</td>
+          </tr>
+          <tr>
+            <td><code>turn_start</code></td>
+            <td><code>{ turn, prompt }</code></td>
+            <td>Fires at the start of Turn 1 and every follow-up iteration.</td>
+            <td>Adds turn separators in AgentTimeline and clears active execution badges.</td>
+          </tr>
+          <tr>
+            <td><code>stdout</code> / <code>stderr</code></td>
+            <td><code>{ data }</code></td>
+            <td>Raw ANSI terminal stream emitted by the in-VM harness and guest shell commands.</td>
+            <td>Directly fed into <code>TerminalView</code> running <code>@xterm/xterm</code>.</td>
+          </tr>
+          <tr>
+            <td><code>thought</code></td>
+            <td><code>{ thought }</code></td>
+            <td>Extracted agent reasoning summaries from Codex thoughts or Claude thinking blocks.</td>
+            <td>Rendered as collapsible thinking blocks in <code>AgentTimeline</code>.</td>
+          </tr>
+          <tr>
+            <td><code>tool_call</code></td>
+            <td><code>{ callId, tool, args }</code></td>
+            <td>CLI command execution, file read, file edit, or grep actions initiated by the agent.</td>
+            <td>Displays interactive command pills with pending spinners in <code>AgentTimeline</code>.</td>
+          </tr>
+          <tr>
+            <td><code>tool_result</code></td>
+            <td><code>{ callId, output, exitCode }</code></td>
+            <td>Guest shell output and return code corresponding to a previous <code>tool_call</code>.</td>
+            <td>Resolves the tool pill, shows exit status badge, and renders output drawers.</td>
+          </tr>
+          <tr>
+            <td><code>diff</code></td>
+            <td><code>{ diff }</code></td>
+            <td>Unified git diff generated after staged commits against the base branch.</td>
+            <td>Rendered in <code>DiffViewer</code> with syntax highlighting and file trees.</td>
+          </tr>
+          <tr>
+            <td><code>done</code></td>
+            <td><code>{ exitCode, tokenUsage }</code></td>
+            <td>Task finalized. Includes total input/output tokens and cost estimates.</td>
+            <td>Disables cancel buttons, updates final metrics, and triggers review options.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Reconnection and Replay Resilience</h3>
+      <p>
+        Clients connect to the SSE endpoint at <code>GET /api/tasks/:id/stream</code>. To prevent event loss during network interruptions or browser refreshes:
+      </p>
+      <ul>
+        <li>The control plane records stream events into an in-memory ring buffer (up to 2,000 events per task) and persists them in the task repository.</li>
+        <li>Upon connection, the server replays past events to the client before subscribing to the live Redis Pub/Sub channel.</li>
+        <li>The server dedupes events using <code>dedupeReplayOverlap</code> in <code>replay.ts</code> to ensure no duplicated items cross the wire.</li>
+      </ul>
+    </section>
+
+    <!-- SECTION 6: FALLBACKS -->
+    <section id="fallbacks">
+      <h2>6. Zero-Config Fallback Subsystems</h2>
+      <p>
+        Cloud Worker is engineered so that developers can boot and test the entire stack locally without requiring Docker, cloud databases, Redis clusters, or GitHub App credentials:
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Subsystem</th>
+            <th>Production Service</th>
+            <th>Local / Resilient Fallback</th>
+            <th>Behavior Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Database</strong></td>
+            <td>PostgreSQL via Drizzle ORM</td>
+            <td><code>MemoryTaskRepository</code></td>
+            <td>Activated when <code>DATABASE_URL</code> is absent. Stores tasks, auth sessions, and event logs in memory.</td>
+          </tr>
+          <tr>
+            <td><strong>Event Bus</strong></td>
+            <td>Redis Pub/Sub (ioredis)</td>
+            <td><code>MemoryEventBus</code></td>
+            <td>Activated when <code>REDIS_URL</code> is absent. Uses a Node.js <code>EventEmitter</code> with per-task channels.</td>
+          </tr>
+          <tr>
+            <td><strong>Job Queue</strong></td>
+            <td>BullMQ on Redis</td>
+            <td><code>DirectTaskQueue</code></td>
+            <td>Dispatches tasks directly to the worker asynchronously via <code>setTimeout(..., 0)</code> without an external queue.</td>
+          </tr>
+          <tr>
+            <td><strong>Agent Runner</strong></td>
+            <td>In-VM SDK runner (Codex/Claude)</td>
+            <td>Headless CLI Execution</td>
+            <td>If SDK installation fails in the microVM, the runner falls back to raw <code>codex exec</code> or <code>claude -p</code> with stdout parsing.</td>
+          </tr>
+          <tr>
+            <td><strong>GitHub Access</strong></td>
+            <td>GitHub App Installation Tokens</td>
+            <td>PAT or Demo Mode</td>
+            <td>Falls back to <code>GITHUB_TOKEN</code> if App credentials are not provided, or initializes an empty local git workspace for testing.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- SECTION 7: ONBOARDING -->
+    <section id="onboarding">
+      <h2>7. Local Setup, Workflows, and Test Commands</h2>
+      <p>
+        Follow these steps to set up your local development environment and run verification tests:
+      </p>
+
+      <h3>Prerequisites</h3>
+      <ul>
+        <li><strong>Node.js</strong> v20+ and <strong>pnpm</strong> v11+</li>
+        <li><strong>Bun</strong> v1.2+ (used for the server and test runner)</li>
+        <li><strong>E2B API Key</strong> (set as <code>E2B_API_KEY</code> in your environment or <code>.env</code>)</li>
+      </ul>
+
+      <h3>Quick Start Commands</h3>
+      <pre># 1. Install all dependencies across the monorepo
+pnpm install
+
+# 2. Copy example environment files
+cp apps/server/.env.example apps/server/.env
+
+# 3. Start full development stack (Turborepo: Server on 3001, Web on 3000)
+pnpm dev
+
+# Or run individual services in separate terminals:
+pnpm dev:server   # Starts apps/server via Bun watch
+pnpm dev:web      # Starts apps/web via Next.js Turbopack</pre>
+
+      <h3>Running the Test Suite</h3>
+      <p>
+        The repository includes targeted verification scripts for each layer:
+      </p>
+      <pre># Run domain contract and Zod schema tests
+bun test packages/shared/src/contracts.test.ts
+
+# Test backend server (Health, REST API, SSE streaming, Direct queue)
+bun apps/server/src/test-server.ts
+
+# Test GitHub token manager and webhook logic
+bun apps/server/src/test-github.ts
+
+# Test host credential detection and onboarding relay
+bun apps/server/src/test-auth-onboarding.ts
+
+# Test security guards, rate limiting, and session tokens
+bun apps/server/src/test-security.ts
+
+# Typecheck the entire monorepo
+pnpm typecheck</pre>
+
+      <h3>Common Gotchas and Troubleshooting</h3>
+      <ul>
+        <li>
+          <strong>Missing Credentials Error:</strong> If tasks fail immediately with "No valid authentication credentials found", verify that you either have <code>~/.codex/auth.json</code>, <code>~/.claude.json</code>, or have configured <code>OPENAI_API_KEY</code> / <code>ANTHROPIC_API_KEY</code> in <code>apps/server/.env</code>.
+        </li>
+        <li>
+          <strong>MicroVM Session Timeouts:</strong> E2B imposes a hard 1-hour wall-clock limit per microVM. The worker enforces a 55-minute ceiling (<code>maxSessionDurationMs = 3,300,000 ms</code>). Sandbox instances that exceed this limit are automatically cleaned up by <code>sandbox-cleaner.ts</code>.
+        </li>
+        <li>
+          <strong>Git Commit Collisions:</strong> When testing commit generation in the sandbox, avoid writing commit messages to fixed disk paths such as <code>/tmp/commit.txt</code>. Always pipe base64 strings into git to prevent permission and file lock errors across multiple turns.
+        </li>
+      </ul>
+    </section>
+
+    <footer>
+      <span>Cloud Worker Architecture Specification</span>
+      <span>Target: Internal Engineering Onboarding</span>
+      <span>Status: Active &amp; Maintained</span>
+    </footer>
+  </div>
+</body>
+</html>
