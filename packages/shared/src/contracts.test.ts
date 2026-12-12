@@ -9,11 +9,41 @@ import {
   AGENT_TOOLS,
   UserSchema,
   SaveCredentialsInputSchema,
+  resolveTaskProvider,
+  OpenCodeModelSchema,
+  ProviderAuthFlowSchema,
+  TerminalInputSchema,
+  ClaudeCodeModelSchema,
   UserSettingsSchema,
   type TaskStatusEvent,
 } from "./index";
 
 describe("Domain contracts (@cloud-worker/shared)", () => {
+  it("keeps the private device grant out of subscription flow responses", () => {
+    const flow = ProviderAuthFlowSchema.parse({
+      id: "login", userId: "owner", provider: "opencode", phase: "waiting_for_user",
+      createdAt: 1, expiresAt: 2, userCode: "EXAMPLE", device_code: "private",
+    });
+    expect(flow.userCode).toBe("EXAMPLE");
+    expect(flow).not.toHaveProperty("device_code");
+    expect(TerminalInputSchema.safeParse({ flowId: crypto.randomUUID(), ciphertext: "plaintext" }).success).toBe(false);
+    expect(ClaudeCodeModelSchema.safeParse("claude-code/sonnet").success).toBe(true);
+    expect(ClaudeCodeModelSchema.safeParse("claude-code/custom").success).toBe(false);
+  });
+
+  it("keeps OpenCode keys and model routes separate from direct providers", () => {
+    const input = { provider: "opencode", authMode: "api_key", credential: " oc_sk_example_test " };
+    expect(SaveCredentialsInputSchema.parse(input).credential).toBe("oc_sk_example_test");
+    expect(SaveCredentialsInputSchema.safeParse({ ...input, authMode: "subscription" }).success).toBe(false);
+    expect(SaveCredentialsInputSchema.safeParse({ ...input, credential: "sk-ant-api03-test" }).success).toBe(false);
+    expect(resolveTaskProvider("opencode/claude-sonnet-5-5")).toBe("opencode");
+    expect(resolveTaskProvider("opencode-go/glm-5.3")).toBe("opencode");
+    expect(OpenCodeModelSchema.parse("opencode-go/glm-5.3")).toEqual({ go: true, model: "glm-5.3" });
+    for (const model of ["opencode", "opencode/../x", "opencode/example;echo"]) {
+      expect(CreateTaskInputSchema.safeParse({ repo: { owner: "x", repo: "y" }, prompt: "hello", model }).success).toBe(false);
+    }
+  });
+
   it("validates a complete task payload", () => {
     const validTask = {
       id: "550e8400-e29b-41d4-a716-446655440000",

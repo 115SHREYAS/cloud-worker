@@ -1,6 +1,6 @@
+import { ProviderAuthFlowSchema, type ProviderAuthFlow } from "@cloud-worker/shared";
 import type {
   CreateTaskInput,
-  ConnectedProvider,
   Task,
   StreamEvent,
   GitHubInstallation,
@@ -10,6 +10,7 @@ import type {
   UpdateOnboardingInput,
   UserSettings,
   ModelOption,
+  ConnectedProvider,
 } from "@cloud-worker/shared";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
@@ -97,7 +98,7 @@ export async function fetchTaskLogs(id: string): Promise<StreamEvent[]> {
 
 export async function fetchAuthStatus(
   provider: ConnectedProvider,
-): Promise<{ provider: string; configured: boolean; authMode?: "subscription" | "api_key" }> {
+): Promise<{ provider: ConnectedProvider; configured: boolean; authMode?: "subscription" | "api_key" }> {
   const res = await fetch(`${API_BASE}/api/auth/session/${provider}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch auth status for ${provider}`);
@@ -250,20 +251,7 @@ export async function updateOnboarding(input: UpdateOnboardingInput): Promise<Us
   return data.user;
 }
 
-export interface ProviderAuthFlow {
-  id: string;
-  provider: "codex" | "claude";
-  userId: string;
-  phase: "starting" | "waiting_for_user" | "verifying" | "succeeded" | "failed" | "cancelled";
-  authorizationUrl?: string;
-  userCode?: string;
-  message?: string;
-  error?: string;
-  createdAt: number;
-  expiresAt: number;
-}
-
-export async function startProviderLoginFlow(provider: "codex" | "claude"): Promise<{ flow: ProviderAuthFlow }> {
+export async function startProviderLoginFlow(provider: ConnectedProvider): Promise<{ flow: ProviderAuthFlow }> {
   const res = await fetch(`${API_BASE}/api/auth/provider/start-login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -273,7 +261,7 @@ export async function startProviderLoginFlow(provider: "codex" | "claude"): Prom
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || "Failed to start sign-in flow");
   }
-  return res.json();
+  return { flow: ProviderAuthFlowSchema.parse((await res.json()).flow) };
 }
 
 export async function fetchProviderFlowStatus(flowId: string): Promise<{ flow: ProviderAuthFlow }> {
@@ -282,7 +270,7 @@ export async function fetchProviderFlowStatus(flowId: string): Promise<{ flow: P
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || "Failed to fetch flow status");
   }
-  return res.json();
+  return { flow: ProviderAuthFlowSchema.parse((await res.json()).flow) };
 }
 
 export async function cancelProviderLoginFlow(flowId: string): Promise<{ ok: boolean }> {
@@ -294,25 +282,26 @@ export async function cancelProviderLoginFlow(flowId: string): Promise<{ ok: boo
   return res.json().catch(() => ({ ok: false }));
 }
 
+export async function sendTerminalInput(flowId: string, ciphertext: string) {
+  const res = await fetch(`${API_BASE}/api/auth/provider/terminal`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ flowId, ciphertext }),
+  });
+  if (!res.ok) throw new Error("The sandbox terminal closed. Start sign-in again.");
+}
+
 export async function fetchAvailableModels(
   harness?: ConnectedProvider,
   authMode?: "subscription" | "api_key",
 ): Promise<ModelOption[]> {
-  try {
-    const params = new URLSearchParams();
-    if (harness) params.set("harness", harness);
-    if (authMode) params.set("authMode", authMode);
-    const query = params.toString();
-    const url = query ? `${API_BASE}/api/models?${query}` : `${API_BASE}/api/models`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      return [];
-    }
-    const data = (await res.json()) as { models: ModelOption[] };
-    return data.models || [];
-  } catch {
-    return [];
-  }
+  const params = new URLSearchParams();
+  if (harness) params.set("harness", harness);
+  if (authMode) params.set("authMode", authMode);
+  const res = await fetch(`${API_BASE}/api/models?${params}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Could not load models.");
+  return data.models;
 }
 
 

@@ -1,22 +1,21 @@
 import Image from "next/image";
-import { Terminal } from "lucide-react";
-import type { ConnectedProvider } from "@cloud-worker/shared";
+import type { ModelOption } from "@cloud-worker/shared";
 
 const providerIcons = {
   // https://marketplace.visualstudio.com/items?itemName=openai.chatgpt
   codex: "/providers/codex.png",
   // https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code
   claude: "/providers/claude-code.png",
-} satisfies Record<Exclude<ConnectedProvider, "opencode">, string>;
+  opencode: "/providers/opencode.svg",
+} satisfies Record<ModelOption["provider"], string>;
 
 export function ProviderIcon({
   provider,
   size = 16,
 }: {
-  provider: ConnectedProvider;
+  provider: ModelOption["provider"];
   size?: number;
 }) {
-  if (provider === "opencode") return <Terminal size={size} aria-hidden="true" className="shrink-0" />;
   return (
     <Image
       src={providerIcons[provider]}

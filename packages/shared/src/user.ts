@@ -6,6 +6,29 @@ export type ConnectedProvider = z.infer<typeof ConnectedProviderSchema>;
 export const AuthModeSchema = z.enum(["subscription", "api_key"]);
 export type AuthMode = z.infer<typeof AuthModeSchema>;
 
+// Only display data crosses the browser boundary. Device grants and
+// refresh tokens stay with the server-side sign-in session.
+export const ProviderAuthFlowSchema = z.object({
+  id: z.string(),
+  provider: ConnectedProviderSchema,
+  userId: z.string(),
+  phase: z.enum(["starting", "waiting_for_user", "verifying", "succeeded", "failed", "cancelled"]),
+  authorizationUrl: z.string().url().optional(),
+  userCode: z.string().optional(),
+  terminalPublicKey: z.string().optional(),
+  message: z.string().optional(),
+  error: z.string().optional(),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+});
+export type ProviderAuthFlow = z.infer<typeof ProviderAuthFlowSchema>;
+
+export const TerminalInputSchema = z.object({
+  flowId: z.string().uuid(),
+  // One RSA-3072 ciphertext from the browser, addressed to the sandbox.
+  ciphertext: z.string().regex(/^[A-Za-z0-9+/]{512}$/),
+});
+
 export const UserSchema = z.object({
   id: z.string(),
   githubId: z.number().int().positive(),
@@ -35,7 +58,7 @@ export const ClaudeApiKeySchema = z.string().trim().regex(
 
 export const OpenCodeGoKeySchema = z.string().trim().regex(
   /^oc_sk_[A-Za-z0-9_-]+$/,
-  "Enter an OpenCode Console API key from a workspace with an active Go plan.",
+  "Enter an OpenCode Console API key starting with oc_sk_.",
 ).max(512);
 
 export const SaveCredentialsInputSchema = z.discriminatedUnion("provider", [

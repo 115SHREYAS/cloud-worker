@@ -53,6 +53,7 @@ export interface AgentRunOptions {
 export interface ClaudeProxyConnection {
   baseUrl: string;
   token: string;
+  aliasModel?: string;
 }
 
 export type OpenCodeProxyConnection = ClaudeProxyConnection;
@@ -60,7 +61,8 @@ export type OpenCodeProxyConnection = ClaudeProxyConnection;
 export type AgentAuthentication =
   | { provider?: "codex"; authJson?: string; apiKey?: string }
   | { provider: "claude"; claudeProxy: ClaudeProxyConnection }
-  | { provider: "opencode"; openCodeProxy: OpenCodeProxyConnection };
+  | { provider: "opencode"; openCodeProxy: OpenCodeProxyConnection }
+  | { provider: "claude"; nativeLogin: true };
 
 export type AgentSessionConfig = AgentAuthentication & {
   model?: string;

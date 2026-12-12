@@ -3,23 +3,16 @@ import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { TaskRepository } from "../db/repository.ts";
-import type { ModelOption, ReasoningEffort } from "@cloud-worker/shared";
+import type { ModelOption, ReasoningEffort, ProviderAuthFlow, ConnectedProvider } from "@cloud-worker/shared";
 
-export interface ProviderAuthFlow {
-  id: string;
-  provider: "codex";
-  userId: string;
-  phase: "starting" | "waiting_for_user" | "verifying" | "succeeded" | "failed" | "cancelled";
-  authorizationUrl?: string;
-  userCode?: string;
-  message?: string;
-  error?: string;
-  createdAt: number;
-  expiresAt: number;
-}
+import { claudeTerminals } from "./claude-terminal.ts";
+import { signInOpenCode } from "./opencode-session.ts";
+import type { FetchProviderModels } from "./provider-models.ts";
 
 interface ActiveFlowEntry {
   flow: ProviderAuthFlow;
+  controller: AbortController;
+  write?: (ciphertext: string) => Promise<void>;
   process?: ChildProcess;
   tempDir?: string;
 }
@@ -77,14 +70,17 @@ class ProviderAuthRelay {
   public async startLoginFlow(
     repo: TaskRepository,
     userId: string,
+    provider: ConnectedProvider,
+    request?: FetchProviderModels,
   ): Promise<ProviderAuthFlow> {
+    this.cancelForUser(userId, provider);
     const flowId = crypto.randomUUID();
     const now = Date.now();
     const expiresAt = now + 15 * 60 * 1000; // 15 minutes
 
     const flow: ProviderAuthFlow = {
       id: flowId,
-      provider: "codex",
+      provider,
       userId,
       phase: "starting",
       message: "Initializing authentication...",
@@ -92,21 +88,45 @@ class ProviderAuthRelay {
       expiresAt,
     };
 
-    const entry: ActiveFlowEntry = { flow };
+    const entry: ActiveFlowEntry = { flow, controller: new AbortController() };
     this.activeFlows.set(flowId, entry);
 
-    setTimeout(() => {
-      if (entry.process && entry.process.exitCode === null) this.cancelFlow(flowId);
-      this.activeFlows.delete(flowId);
-    }, expiresAt - now).unref();
-
-    this.runCodexDeviceAuth(repo, entry).catch((err) => {
-      console.error(`[auth-relay] Codex flow ${flowId} error:`, err);
+    const { signal } = entry.controller;
+    const timeout = setTimeout(() => {
+      if (this.cancelFlow(flowId)) {
+        flow.phase = "failed";
+        flow.error = "Sign-in timed out. Try again.";
+      }
+    }, expiresAt - now);
+    timeout.unref();
+    const job = provider === "opencode"
+      ? signInOpenCode(repo, flow, signal, request)
+      : provider === "claude"
+        ? claudeTerminals.login(repo, flow, signal, (write) => { entry.write = write; })
+        : this.runCodexDeviceAuth(repo, entry);
+    void job.catch(() => {
+      if (signal.aborted) return;
       flow.phase = "failed";
-      flow.error = err instanceof Error ? err.message : String(err);
+      flow.error = provider === "claude"
+        ? "Claude Code could not finish sign-in. Check E2B access and try again."
+        : "Could not complete sign-in. Try again.";
+    }).finally(() => {
+      clearTimeout(timeout);
+      delete entry.write;
+      delete flow.terminalPublicKey;
+      delete flow.authorizationUrl;
+      delete flow.userCode;
+      setTimeout(() => this.activeFlows.delete(flowId), 60_000).unref();
     });
-
     return flow;
+  }
+
+  async sendTerminalInput(id: string, userId: string, ciphertext: string) {
+    const entry = this.activeFlows.get(id);
+    if (!entry?.write || entry.flow.userId !== userId || entry.flow.phase !== "waiting_for_user" ||
+        entry.flow.expiresAt <= Date.now()) return false;
+    await entry.write(ciphertext);
+    return true;
   }
 
   /**
@@ -224,6 +244,7 @@ class ProviderAuthRelay {
 
     // Check expiration
     if (Date.now() > entry.flow.expiresAt && entry.flow.phase === "waiting_for_user") {
+      this.cancelFlow(flowId);
       entry.flow.phase = "failed";
       entry.flow.error = "Sign-in timed out. Please try again.";
       if (entry.process && !entry.process.killed) {
@@ -234,13 +255,19 @@ class ProviderAuthRelay {
     return entry.flow;
   }
 
+  cancelForUser(userId: string, provider?: ConnectedProvider) {
+    for (const { flow } of this.activeFlows.values()) {
+      if (flow.userId === userId && (!provider || flow.provider === provider)) this.cancelFlow(flow.id);
+    }
+  }
+
   /**
    * Cancels an active flow.
    */
   public cancelFlow(flowId: string): boolean {
     const entry = this.activeFlows.get(flowId);
-    if (!entry) return false;
-
+    if (!entry || ["failed", "succeeded", "cancelled"].includes(entry.flow.phase)) return false;
+    entry.controller.abort();
     entry.flow.phase = "cancelled";
     entry.flow.message = "Sign-in was cancelled.";
 

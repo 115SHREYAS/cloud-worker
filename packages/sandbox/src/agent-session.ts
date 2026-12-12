@@ -22,7 +22,7 @@ import {
   summarizeClaudeResultUsage,
   StreamEventSchema,
 } from "@cloud-worker/shared";
-import { OPENCODE_DIR, OPENCODE_RUNNER, OPENCODE_RUNTIME_MODEL } from "./opencode";
+import { OPENCODE_DIR, OPENCODE_RUNNER, openCodeRuntimeModel } from "./opencode";
 import {
   ensureCodexSdkRunner,
   CODEX_RUNNER_SCRIPT,
@@ -76,8 +76,9 @@ export class AgentSession {
 
     // 2. Ensure a harness is available: SDK runner for codex/claude, global CLI otherwise
     const useCodexSdk = provider === "codex" ? await this.ensureCodexSdk() : false;
-    const useClaudeSdk = provider === "claude" ? await this.ensureClaudeSdk() : false;
-    if (!useCodexSdk && !useClaudeSdk) {
+    const nativeClaude = "nativeLogin" in this.config;
+    const useClaudeSdk = provider === "claude" && !nativeClaude ? await this.ensureClaudeSdk() : false;
+    if (!useCodexSdk && !useClaudeSdk && !nativeClaude) {
       await this.ensureCli(provider);
     }
 
@@ -304,7 +305,7 @@ export class AgentSession {
 
     await this.sandbox.writeFile(promptPath, `Leave commits to Cloud Worker.\n\n${prompt.trim()}`);
     try {
-      const command = `node '${OPENCODE_RUNNER}' '${promptPath}' ${isContinue} '${OPENCODE_RUNTIME_MODEL}'`;
+      const command = `node '${OPENCODE_RUNNER}' '${promptPath}' ${isContinue} '${openCodeRuntimeModel(this.config.model)}'`;
       const result = await this.sandbox.exec(command, {
         env: { CLOUD_WORKER_OPENCODE_TOKEN: token },
         cwd,
@@ -522,6 +523,9 @@ export class AgentSession {
 
   private buildClaudeEnvironment(): Record<string, string> {
     if (this.config.provider !== "claude") throw new Error("Claude proxy connection required.");
+    if ("nativeLogin" in this.config) {
+      return { HOME: "/home/user", CW_MODEL: this.config.model ?? "sonnet" };
+    }
     const env: Record<string, string> = {
       HOME: "/home/user",
       ANTHROPIC_BASE_URL: this.config.claudeProxy.baseUrl,
@@ -530,6 +534,14 @@ export class AgentSession {
       CLAUDE_CODE_OAUTH_TOKEN: "",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     };
+
+    // Keep background calls on the selected OpenCode model and plan.
+    const aliasModel = this.config.claudeProxy.aliasModel;
+    if (aliasModel) {
+      env.ANTHROPIC_DEFAULT_OPUS_MODEL = aliasModel;
+      env.ANTHROPIC_DEFAULT_SONNET_MODEL = aliasModel;
+      env.ANTHROPIC_DEFAULT_HAIKU_MODEL = aliasModel;
+    }
 
     if (this.config.model && this.config.model !== "claude" && this.config.model !== "codex") {
       env.CW_MODEL = this.config.model;
@@ -667,7 +679,7 @@ export class AgentSession {
 
       if (isContinue) flags.push("--continue");
       return {
-        command: `claude --print ${flags.join(" ")} < "${promptFilePath}"`,
+        command: `${"nativeLogin" in this.config ? "/home/user/.local/bin/claude" : "claude"} --print ${flags.join(" ")} < "${promptFilePath}"`,
         env,
       };
     }

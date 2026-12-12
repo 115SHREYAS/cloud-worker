@@ -1,15 +1,11 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import type { ConnectedProvider, GitHubRepository, UserPublicProfile } from "@cloud-worker/shared";
+import type { GitHubRepository, ConnectedProvider, UserPublicProfile } from "@cloud-worker/shared";
 import {
   fetchAuthStatus,
   saveUserCredentials,
   saveAuthSession,
-  startProviderLoginFlow,
-  fetchProviderFlowStatus,
-  cancelProviderLoginFlow,
-  type ProviderAuthFlow,
 } from "../lib/api";
 import {
   X,
@@ -17,26 +13,25 @@ import {
   Check,
   AlertCircle,
   Loader2,
-  Copy,
   ExternalLink,
   LogOut,
   User,
   Cpu,
   FolderGit2,
-  Globe,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
+import { providers } from "../lib/providers";
+import { SubscriptionLogin } from "./SubscriptionLogin";
 import { ProviderIcon } from "./ProviderIcon";
 import { RepositorySettings } from "./RepositorySettings";
 
-type Provider = ConnectedProvider;
-export type SettingsTab = "account" | "repositories" | "inference";
+export type SettingsTab = "account" | "repositories" | "provider";
 
 const settingsTabs = [
   { id: "account", label: "Account", icon: User },
   { id: "repositories", label: "Repositories", icon: FolderGit2 },
-  { id: "inference", label: "Inference", icon: Cpu },
+  { id: "provider", label: "Provider", icon: Cpu },
 ] satisfies { id: SettingsTab; label: string; icon: typeof User }[];
 
 interface StatusInfo {
@@ -44,50 +39,10 @@ interface StatusInfo {
   authMode?: "subscription" | "api_key";
 }
 
-const PROVIDER_META: Record<
-  Provider,
-  {
-    name: string;
-    tagline: string;
-    keyPlaceholder: string;
-    keyUrl: string;
-    keyHint: string;
-  }
-> = {
-  codex: {
-    name: "OpenAI Codex",
-    tagline: "Runs the Codex CLI harness in your microVM sandbox.",
-    keyPlaceholder: "sk-proj-...",
-    keyUrl: "https://platform.openai.com/api-keys",
-    keyHint: "Metered per-token usage from the OpenAI Platform instead of your plan quota.",
-  },
-  claude: {
-    name: "Claude Agent",
-    tagline: "Runs the Claude Agent SDK in your microVM sandbox.",
-    keyPlaceholder: "sk-ant-api03-...",
-    keyUrl: "https://platform.claude.com/settings/keys",
-    keyHint: "Usage is billed to your Claude Console account.",
-  },
-  opencode: {
-    name: "OpenCode",
-    tagline: "Runs OpenCode in your sandbox with your OpenCode Go subscription.",
-    keyPlaceholder: "oc_sk_...",
-    keyUrl: "https://opencode.ai/docs/console/api/#personal-api-keys",
-    keyHint: "Create a Models only key in the OpenCode Console workspace that has your Go plan.",
-  },
-};
-
-async function loadProviderStatuses(): Promise<Record<Provider, StatusInfo>> {
-  const [codex, claude, opencode] = await Promise.all([
-    fetchAuthStatus("codex").catch((): StatusInfo => ({ configured: false })),
-    fetchAuthStatus("claude").catch((): StatusInfo => ({ configured: false })),
-    fetchAuthStatus("opencode").catch((): StatusInfo => ({ configured: false })),
-  ]);
-  return {
-    codex: { configured: codex.configured, authMode: codex.authMode },
-    claude: { configured: claude.configured, authMode: claude.authMode },
-    opencode: { configured: opencode.configured, authMode: opencode.authMode },
-  };
+async function loadProviderStatuses(): Promise<Record<ConnectedProvider, StatusInfo>> {
+  const status = (provider: ConnectedProvider) => fetchAuthStatus(provider).catch(() => ({ configured: false }));
+  const [codex, claude, opencode] = await Promise.all([status("codex"), status("claude"), status("opencode")]);
+  return { codex, claude, opencode };
 }
 
 interface SettingsModalProps {
@@ -100,23 +55,21 @@ interface SettingsModalProps {
 
 export function SettingsModal({ onClose, currentUser, initialTab, onRepositoriesChange, onSignOut }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
-  const [statuses, setStatuses] = useState<Record<Provider, StatusInfo | null>>({
+  const [statuses, setStatuses] = useState<Record<ConnectedProvider, StatusInfo | null>>({
     codex: null,
     claude: null,
     opencode: null,
   });
-  const [connectingProvider, setConnectingProvider] = useState<Provider | null>(null);
-  const [activeFlow, setActiveFlow] = useState<ProviderAuthFlow | null>(null);
+  const [connectingProvider, setConnectingProvider] = useState<ConnectedProvider | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [manualCred, setManualCred] = useState("");
   const [showManualPaste, setShowManualPaste] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copiedCode, setCopiedCode] = useState(false);
+  const [useKey, setUseKey] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -137,97 +90,31 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     setStatuses(await loadProviderStatuses());
   };
 
-  // Poll the active provider login flow until it settles.
-  useEffect(() => {
-    if (!activeFlow || activeFlow.phase === "succeeded" || activeFlow.phase === "failed" || activeFlow.phase === "cancelled") {
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-      }
-      return;
-    }
-
-    const flowId = activeFlow.id;
-    pollIntervalRef.current = setInterval(async () => {
-      try {
-        const { flow } = await fetchProviderFlowStatus(flowId);
-        setActiveFlow(flow);
-
-        if (flow.phase === "succeeded") {
-          setSuccessMsg(flow.message || `Connected to ${PROVIDER_META[flow.provider].name}.`);
-          setActiveFlow(null);
-          setConnectingProvider(null);
-          refreshStatus().catch(() => {});
-        } else if (flow.phase === "failed") {
-          setErrorMsg(flow.error || "Authentication failed or timed out.");
-          setActiveFlow(null);
-        }
-      } catch {
-        // Ignore transient polling errors
-      }
-    }, 2000);
-
-    return () => {
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-      }
-    };
-  }, [activeFlow]);
-
-  const handleCopy = (text: string, isCode = false) => {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      navigator.clipboard.writeText(text);
-      if (isCode) {
-        setCopiedCode(true);
-        setTimeout(() => setCopiedCode(false), 2000);
-      }
-    }
-  };
-
-  const openConnectPanel = (prov: Provider) => {
+  const openConnectPanel = (prov: ConnectedProvider) => {
     setErrorMsg(null);
     setSuccessMsg(null);
+    setUseKey(false);
     setConnectingProvider(prov);
     setShowManualPaste(false);
     setApiKey("");
     setManualCred("");
   };
 
-  const handleStartSignIn = async () => {
+  const closeConnectPanel = () => {
+    setConnectingProvider(null);
+    setApiKey("");
+    setManualCred("");
     setErrorMsg(null);
-    setIsBusy(true);
-    try {
-      const { flow } = await startProviderLoginFlow("codex");
-      setActiveFlow(flow);
-      if (flow.authorizationUrl && typeof window !== "undefined") {
-        window.open(flow.authorizationUrl, "_blank", "noopener,noreferrer");
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsBusy(false);
-    }
   };
 
-  const handleCancelFlow = async () => {
-    if (!activeFlow) return;
-    try {
-      await cancelProviderLoginFlow(activeFlow.id);
-    } catch {
-      // Flow cleanup is best-effort
-    }
-    setActiveFlow(null);
-  };
-
-  const handleSaveApiKey = async (prov: Provider) => {
+  const handleSaveApiKey = async (prov: ConnectedProvider) => {
     const trimmed = apiKey.trim();
     if (!trimmed) return;
     setErrorMsg(null);
     setIsBusy(true);
     try {
       await saveUserCredentials({ provider: prov, authMode: "api_key", credential: trimmed });
-      setSuccessMsg(`Connected ${PROVIDER_META[prov].name} via API key.`);
+      setSuccessMsg(`Connected ${providers[prov].name} via API key.`);
       setConnectingProvider(null);
       setApiKey("");
       await refreshStatus();
@@ -269,7 +156,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     }
   };
 
-  const statusChip = (prov: Provider) => {
+  const statusChip = (prov: ConnectedProvider) => {
     const status = statuses[prov];
     if (!status) {
       return (
@@ -294,8 +181,8 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     );
   };
 
-  const renderConnectPanel = (prov: Provider) => {
-    const meta = PROVIDER_META[prov];
+  const renderConnectPanel = (prov: ConnectedProvider) => {
+    const meta = providers[prov];
 
     return (
       <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-4">
@@ -303,152 +190,81 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
           <span className="text-xs font-semibold text-zinc-200">Connect {meta.name}</span>
           <button
             type="button"
-            onClick={() => {
-              setConnectingProvider(null);
-              setActiveFlow(null);
-              setErrorMsg(null);
-            }}
+            onClick={closeConnectPanel}
+            disabled={isBusy}
             className="text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
           >
             Cancel
           </button>
         </div>
 
-        {/* Method 1: subscription browser sign-in */}
-        {prov === "codex" && (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 space-y-2.5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <span className="mt-0.5 flex items-center justify-center w-6 h-6 rounded-md bg-blue-500/10 text-blue-400 border border-blue-500/20 shrink-0">
-                <Globe className="w-3 h-3" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-zinc-200">ChatGPT subscription</p>
-                <p className="text-[11px] text-zinc-400 leading-relaxed mt-0.5">
-                  Authorize in your browser. Tasks run on your plan&apos;s monthly quota.
-                </p>
-              </div>
-            </div>
+        {errorMsg && (
+          <div role="alert" className="flex items-center gap-2 text-xs text-rose-300">
+            <AlertCircle className="size-4 shrink-0" />
+            {errorMsg}
           </div>
-
-          {!activeFlow ? (
-            <button
-              type="button"
-              onClick={handleStartSignIn}
-              disabled={isBusy}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-900 text-xs font-semibold cursor-pointer transition-colors shadow-xs disabled:opacity-50"
-            >
-              {isBusy ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Initiating sign-in...</span>
-                </>
-              ) : (
-                <>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Sign in with ChatGPT</span>
-                </>
-              )}
-            </button>
-          ) : activeFlow.provider === prov ? (
-            <div className="rounded-lg border border-blue-500/40 bg-zinc-900/90 p-3 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin" />
-                  <span className="text-xs font-medium text-zinc-200">
-                    {activeFlow.phase === "waiting_for_user" ? "Awaiting authorization" : "Connecting..."}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCancelFlow}
-                  className="text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-
-              {activeFlow.userCode && (
-                <div className="p-2.5 bg-black/60 rounded-lg border border-zinc-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium text-zinc-400">One-time confirmation code</span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(activeFlow.userCode!, true)}
-                      className="flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 cursor-pointer"
-                    >
-                      {copiedCode ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedCode ? "Copied" : "Copy code"}</span>
-                    </button>
-                  </div>
-                  <div className="text-center font-mono text-lg tracking-widest text-blue-300 font-bold py-1 bg-zinc-900/80 rounded border border-blue-500/20">
-                    {activeFlow.userCode}
-                  </div>
-                </div>
-              )}
-
-              {activeFlow.authorizationUrl && (
-                <a
-                  href={activeFlow.authorizationUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center justify-center gap-1.5 w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition-colors cursor-pointer shadow-xs"
-                >
-                  <span>Open Authorization Page</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              )}
-
-              <p className="text-[11px] text-zinc-400 text-center">
-                Keep this open. Once approved in your browser, the connection completes automatically.
-              </p>
-            </div>
-          ) : null}
-        </div>
         )}
 
-        {/* Method 3: API key */}
-        <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 space-y-2.5">
-          <div className="flex items-start gap-2.5">
-            <span className="mt-0.5 flex items-center justify-center w-6 h-6 rounded-md bg-zinc-500/10 text-zinc-400 border border-zinc-500/20 shrink-0">
-              <KeyRound className="w-3 h-3" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-zinc-200">API key</p>
-              <p className="text-[11px] text-zinc-400 leading-relaxed mt-0.5">{meta.keyHint}</p>
-            </div>
-            <a
-              href={meta.keyUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 transition-colors shrink-0"
-            >
-              <span>Get key</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          </div>
-          <div className="flex gap-2">
-            <input
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={meta.keyPlaceholder}
-              autoComplete="off"
-              className="flex-1 px-3 py-2 text-xs font-mono bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-200 placeholder-zinc-500 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
-            />
-            <button
-              type="button"
-              onClick={() => handleSaveApiKey(prov)}
-              disabled={isBusy || !apiKey.trim()}
-              className="px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50"
-            >
-              {isBusy ? "Saving..." : "Save"}
+        <div className="flex gap-1 rounded-lg border border-line bg-panel p-1">
+          {[false, true].map((key) => (
+            <button key={String(key)} type="button" aria-pressed={useKey === key} disabled={isBusy}
+              onClick={() => { setUseKey(key); setApiKey(""); setManualCred(""); setErrorMsg(null); }}
+              className="flex-1 rounded-md px-2 py-1.5 text-xs font-medium text-zinc-400 aria-pressed:bg-zinc-800 aria-pressed:text-white">
+              {key ? "API key" : "Subscription"}
             </button>
-          </div>
+          ))}
         </div>
+        {!useKey ? (
+          <SubscriptionLogin key={prov} provider={prov} disabled={isBusy} onConnected={(message) => {
+            setSuccessMsg(message);
+            closeConnectPanel();
+            void refreshStatus();
+          }} />
+        ) : (
+          <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-start gap-2.5">
+              <span className="mt-0.5 flex items-center justify-center w-6 h-6 rounded-md bg-zinc-500/10 text-zinc-400 border border-zinc-500/20 shrink-0">
+                <KeyRound className="w-3 h-3" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-zinc-200">API key</p>
+                <p className="text-[11px] text-zinc-400 leading-relaxed mt-0.5">{meta.keyHint}</p>
+              </div>
+              <a
+                href={meta.keyUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 transition-colors shrink-0"
+              >
+                <span>{meta.keyLink}</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+            <form className="flex gap-2" onSubmit={(event) => {
+              event.preventDefault();
+              void handleSaveApiKey(prov);
+            }}>
+              <input
+                type="password"
+                aria-label={`${meta.name} API key`}
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={meta.keyPlaceholder}
+                autoComplete="off"
+                className="min-w-0 flex-1 px-3 py-2 text-xs font-mono bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-200 placeholder-zinc-500 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+              />
+              <button
+                type="submit"
+                disabled={isBusy || !apiKey.trim()}
+                className="px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50"
+              >
+                {isBusy ? "Connecting..." : "Connect"}
+              </button>
+            </form>
+          </div>
+        )}
 
-        {/* Method 4: manual paste fallback */}
-        {prov === "codex" && (
+        {!useKey && prov === "codex" && (
         <div className="pt-1 border-t border-zinc-800/60">
           <button
             type="button"
@@ -487,8 +303,8 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     );
   };
 
-  const providerRow = (prov: Provider) => {
-    const meta = PROVIDER_META[prov];
+  const providerRow = (prov: ConnectedProvider) => {
+    const meta = providers[prov];
     const status = statuses[prov];
     const isConnected = status?.configured === true;
 
@@ -506,14 +322,16 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
             {statusChip(prov)}
             <button
               type="button"
-              onClick={() => (connectingProvider === prov ? setConnectingProvider(null) : openConnectPanel(prov))}
+              aria-expanded={connectingProvider === prov}
+              disabled={isBusy}
+              onClick={() => (connectingProvider === prov ? closeConnectPanel() : openConnectPanel(prov))}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
                 isConnected
                   ? "text-zinc-300 hover:text-zinc-100 border border-zinc-800 hover:border-zinc-700 hover:bg-zinc-900"
                   : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs"
               }`}
             >
-              {isConnected ? "Update" : "Connect"}
+              {connectingProvider === prov ? "Close" : isConnected ? "Update" : "Connect"}
             </button>
           </div>
         </div>
@@ -626,24 +444,16 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
           ) : (
             <div className="p-5 sm:p-6 space-y-4">
               <div>
-                <h3 className="text-sm font-semibold text-zinc-100">Inference</h3>
+                <h3 className="text-sm font-semibold text-zinc-100">Provider</h3>
                 <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                  Connect the agent harnesses that run inside your sandboxes. Credentials are encrypted with AES-256-GCM
-                  and injected into microVMs at task start.
+                  Connect an account here, then choose its models when you start a task.
                 </p>
               </div>
 
               {successMsg && (
-                <div className="flex items-center gap-2 p-3 rounded-lg bg-blue-950/40 border border-blue-900/60 text-blue-300 text-xs">
+                <div role="status" className="flex items-center gap-2 p-3 rounded-lg bg-blue-950/40 border border-blue-900/60 text-blue-300 text-xs">
                   <Check className="w-4 h-4 shrink-0" />
                   <span>{successMsg}</span>
-                </div>
-              )}
-
-              {errorMsg && (
-                <div className="flex items-center gap-2 p-3 rounded-lg bg-rose-950/40 border border-rose-900/60 text-rose-300 text-xs">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{errorMsg}</span>
                 </div>
               )}
 
