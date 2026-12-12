@@ -36,17 +36,16 @@ export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 export const HarnessSchema = z.enum(["codex", "claude", "antigravity"]);
 export type Harness = z.infer<typeof HarnessSchema>;
 
-export const ANTIGRAVITY_SAMPLE_REPO = { owner: "cloud-worker", repo: "sample", branch: "main" } satisfies RepoRef;
-
-export function isAntigravitySampleRepo(repo: RepoRef): boolean {
-  return repo.owner === ANTIGRAVITY_SAMPLE_REPO.owner && repo.repo === ANTIGRAVITY_SAMPLE_REPO.repo &&
-    repo.branch === ANTIGRAVITY_SAMPLE_REPO.branch && !repo.installationId && !repo.baseCommit;
+export function getHarnessForModel(model: string): Harness {
+  const normalized = model.toLowerCase();
+  if (normalized === "antigravity") return "antigravity";
+  return normalized.includes("claude") || normalized.includes("anthropic") ? "claude" : "codex";
 }
 
 export interface ModelOption {
   id: string;
   name: string;
-  provider: "codex" | "claude";
+  provider: Harness;
   description: string;
   supportsReasoning: boolean;
   defaultEffort?: ReasoningEffort;
@@ -187,6 +186,13 @@ export const AVAILABLE_MODELS: ModelOption[] = [
     defaultEffort: "medium",
     requiresApiKey: true,
   },
+  {
+    id: "antigravity",
+    name: "Antigravity default",
+    provider: "antigravity",
+    description: "Use Google Antigravity's default model. Sign in to Google for each new task.",
+    supportsReasoning: false,
+  },
 ];
 
 export function resolveClaudeModel(model: string): string {
@@ -206,13 +212,14 @@ export function resolveClaudeModel(model: string): string {
 
 export function getSubscriptionModels(provider?: "codex" | "claude"): ModelOption[] {
   return AVAILABLE_MODELS.filter((m) => {
+    if (m.provider === "antigravity") return false;
     if (provider && m.provider !== provider) return false;
     return !m.requiresApiKey;
   });
 }
 
 export function getAvailableModels(
-  provider?: "codex" | "claude",
+  provider?: Harness,
   hasApiKey = false,
 ): ModelOption[] {
   return AVAILABLE_MODELS.filter((m) => {
@@ -228,6 +235,9 @@ export const CreateTaskInputSchema = z.object({
   model: z.string().default("codex"),
   harness: HarnessSchema.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
+}).transform((input) => {
+  if ((input.harness ?? getHarnessForModel(input.model)) !== "antigravity") return input;
+  return { ...input, harness: "antigravity" as const, model: "antigravity", reasoningEffort: undefined };
 });
 
 export type CreateTaskInput = z.infer<typeof CreateTaskInputSchema>;

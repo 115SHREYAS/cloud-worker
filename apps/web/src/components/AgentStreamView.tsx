@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo, useId } from "react";
 import type { Task, TaskStatus, StreamEvent } from "@cloud-worker/shared";
-import { AVAILABLE_MODELS } from "@cloud-worker/shared";
+import { AVAILABLE_MODELS, getHarnessForModel } from "@cloud-worker/shared";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -719,7 +719,7 @@ export function AgentStreamView({
   const scrollViewportRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const transcriptId = useId();
-  const provider = task.harness ?? (task.model.toLowerCase().includes("claude") ? "claude" : "codex");
+  const provider = task.harness ?? getHarnessForModel(task.model);
   const agentName = { antigravity: "Google Antigravity", claude: "Claude Code", codex: "Codex" }[provider];
   const modelName = AVAILABLE_MODELS.find((model) => model.id === task.model)?.name ?? task.model;
   const modelDetail = [task.model === provider ? null : modelName, task.reasoningEffort ? `${task.reasoningEffort} effort` : null].filter(Boolean).join(" · ");

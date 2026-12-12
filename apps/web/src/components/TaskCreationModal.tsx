@@ -57,6 +57,7 @@ export function TaskCreationModal({ isOpen, onClose, onTaskCreated }: TaskCreati
   const selectedModelObj = AVAILABLE_MODELS.find((m) => m.id === model);
   const codexModels = AVAILABLE_MODELS.filter((m) => m.provider === "codex" && !m.requiresApiKey);
   const claudeModels = AVAILABLE_MODELS.filter((m) => m.provider === "claude");
+  const antigravityModels = AVAILABLE_MODELS.filter((m) => m.provider === "antigravity");
 
   useEffect(() => {
     if (!isOpen) return;
@@ -283,6 +284,13 @@ export function TaskCreationModal({ isOpen, onClose, onTaskCreated }: TaskCreati
                   {claudeModels.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name} {m.badge ? `• ${m.badge}` : ""}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Google Antigravity (Sign in per task)">
+                  {antigravityModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
                     </option>
                   ))}
                 </optgroup>

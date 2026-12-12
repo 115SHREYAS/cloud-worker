@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useCallback, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { ANTIGRAVITY_SAMPLE_REPO } from "@cloud-worker/shared";
 import type { Task, UserPublicProfile, CreateTaskInput } from "@cloud-worker/shared";
 import {
   fetchTasks,
@@ -101,11 +100,6 @@ export default function DashboardPage() {
           }
 
           const returnUrl = new URL(window.location.href);
-          if (returnUrl.searchParams.get("sample") === "antigravity") {
-            setSelectedRepo(ANTIGRAVITY_SAMPLE_REPO);
-            returnUrl.searchParams.delete("sample");
-            window.history.replaceState(null, "", returnUrl);
-          }
           if (returnUrl.searchParams.get("settings") === "repositories") {
             setSettingsTab("repositories");
             returnUrl.searchParams.delete("settings");

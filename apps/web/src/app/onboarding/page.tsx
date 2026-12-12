@@ -6,6 +6,7 @@ import { useEffect, useState, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { DEFAULT_CLAUDE_MODEL } from "@cloud-worker/shared";
 import type {
+  Harness,
   UserPublicProfile,
   GitHubInstallation,
   GitHubRepository,
@@ -36,7 +37,6 @@ import {
   Server,
   Copy,
   ExternalLink,
-  Sparkles,
 } from "lucide-react";
 
 function GitHubIcon({ className = "w-4 h-4" }: { className?: string }) {
@@ -76,8 +76,6 @@ function OnboardingWizard() {
   const [currentUser, setCurrentUser] = useState<UserPublicProfile | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
   const [currentStep, setCurrentStep] = useState<Step>(1);
-  const [launchingSample, setLaunchingSample] = useState(false);
-  const [sampleError, setSampleError] = useState(false);
 
   // Step 2 state: GitHub
   const [installations, setInstallations] = useState<GitHubInstallation[]>([]);
@@ -87,7 +85,7 @@ function OnboardingWizard() {
   const [justLinked, setJustLinked] = useState(false);
 
   // Step 3 state: Agent Credentials
-  const [selectedProvider, setSelectedProvider] = useState<"codex" | "claude">("codex");
+  const [selectedProvider, setSelectedProvider] = useState<Harness>("codex");
   const [codexAuthMode, setCodexAuthMode] = useState<"subscription" | "api_key">("subscription");
   const authMode = selectedProvider === "claude" ? "api_key" : codexAuthMode;
   const [credentialValue, setCredentialValue] = useState("");
@@ -116,26 +114,19 @@ function OnboardingWizard() {
     try {
       await updateOnboarding({
         onboardingCompleted: true,
-        defaultModel: selectedProvider === "claude" ? DEFAULT_CLAUDE_MODEL : "codex",
-        defaultAuthMode: authMode,
+        defaultModel:
+          selectedProvider === "claude"
+            ? DEFAULT_CLAUDE_MODEL
+            : selectedProvider === "antigravity"
+              ? "antigravity"
+              : "codex",
+        defaultAuthMode: selectedProvider === "antigravity" ? undefined : authMode,
       });
     } catch (err) {
       console.warn("Failed to mark onboarding completed:", err);
     }
     router.push("/");
   }, [selectedProvider, authMode, router]);
-
-  async function launchAntigravitySample() {
-    setLaunchingSample(true);
-    setSampleError(false);
-    try {
-      await updateOnboarding({ onboardingCompleted: true });
-      router.push("/?sample=antigravity");
-    } catch {
-      setSampleError(true);
-      setLaunchingSample(false);
-    }
-  }
 
   // Step navigator with URL and localStorage sync
   const goToStep = useCallback((step: Step) => {
@@ -206,7 +197,9 @@ function OnboardingWizard() {
           }
 
           setCurrentUser(user);
-          if (user.defaultModel?.includes("claude")) {
+          if (user.defaultModel === "antigravity") {
+            setSelectedProvider("antigravity");
+          } else if (user.defaultModel?.includes("claude")) {
             setSelectedProvider("claude");
           } else if (user.defaultAuthMode) {
             setCodexAuthMode(user.defaultAuthMode);
@@ -326,7 +319,7 @@ function OnboardingWizard() {
     }
   };
 
-  const selectProvider = (provider: "codex" | "claude") => {
+  const selectProvider = (provider: Harness) => {
     if (provider === selectedProvider) return;
     setSelectedProvider(provider);
     setCredentialValue("");
@@ -338,6 +331,16 @@ function OnboardingWizard() {
   const handleSaveCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     setCredentialError(null);
+
+    if (selectedProvider === "antigravity") {
+      setSavingCredentials(true);
+      try {
+        await finishOnboarding();
+      } finally {
+        setSavingCredentials(false);
+      }
+      return;
+    }
 
     if (!credentialValue.trim()) {
       setCredentialError(authMode === "api_key" ? "Enter your API key." : "Enter your session JSON.");
@@ -475,7 +478,7 @@ function OnboardingWizard() {
                     CLI agent harnesses
                   </h2>
                   <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                    Runs Codex, Claude Agent, or Google Antigravity inside the VM using the provider credentials you connect.
+                    Runs Codex, Claude Agent, or Google Antigravity inside the VM using saved provider credentials or per-task Google sign-in.
                   </p>
                 </div>
               </div>
@@ -495,18 +498,7 @@ function OnboardingWizard() {
               </div>
             </div>
 
-            {sampleError && <p role="alert" className="text-xs text-rose-300">Could not open the sample. Try again.</p>}
-            <p className="text-xs text-zinc-400">The sample runs in a temporary sandbox and needs no GitHub access.</p>
             <div className="flex flex-wrap justify-end gap-3 pt-4 border-t border-zinc-900">
-              <button
-                type="button"
-                onClick={launchAntigravitySample}
-                disabled={launchingSample}
-                className="flex items-center gap-2 rounded-lg border border-zinc-700 px-4 py-2.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-blue-400" />
-                {launchingSample ? "Opening sample…" : "Try Google Antigravity on a sample repo"}
-              </button>
               <button
                 type="button"
                 onClick={() => goToStep(2)}
@@ -651,7 +643,7 @@ function OnboardingWizard() {
                 Configure your default agent and credentials
               </h1>
               <p className="text-sm text-zinc-400 max-w-2xl leading-relaxed">
-                Connect Codex with ChatGPT or an OpenAI API key, or connect Claude Agent with a Claude Console API key.
+                Connect Codex or Claude Agent with saved credentials, or select Google Antigravity and sign in to Google for each task.
               </p>
             </div>
 
@@ -664,7 +656,7 @@ function OnboardingWizard() {
               )}
 
               {/* Provider Selection */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <button
                   type="button"
                   onClick={() => selectProvider("codex")}
@@ -712,10 +704,58 @@ function OnboardingWizard() {
                     Runs tasks with the Claude Agent SDK and bills usage to your Claude Console account.
                   </p>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => selectProvider("antigravity")}
+                  disabled={isStartingFlow}
+                  className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                    selectedProvider === "antigravity"
+                      ? "border-blue-500/80 bg-zinc-900/90 shadow-xs"
+                      : "border-zinc-800 bg-zinc-950 hover:bg-zinc-900/50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                      <ProviderIcon provider="antigravity" size={20} />
+                      Google Antigravity
+                    </span>
+                    {selectedProvider === "antigravity" && (
+                      <span className="h-2 w-2 rounded-full bg-blue-400" />
+                    )}
+                  </div>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    Uses your Google account without saving keys here. Sign in again each time you start an Antigravity task.
+                  </p>
+                </button>
               </div>
+
+              {selectedProvider !== "antigravity" && (
+                <p className="text-xs text-zinc-400">
+                  Choosing <span className="text-zinc-200 font-medium">Google Antigravity</span> on any task later requires signing in to Google for each new task.
+                </p>
+              )}
 
               {/* Auth Mode Toggle */}
               <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
+                {selectedProvider === "antigravity" ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-xs font-semibold text-zinc-200">
+                        Per-task Google sign-in
+                      </h2>
+                      <span className="text-[11px] font-mono text-blue-400">
+                        No saved credentials
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      Antigravity does not store credentials during onboarding. Every time you select Antigravity for a task, you will open a Google sign-in link and paste the one-time code to authorize that sandbox.
+                    </p>
+                    <p className="text-[11px] text-zinc-500 leading-relaxed">
+                      Tasks use your personal Antigravity quota, and Google may ask you to verify your account before running a turn.
+                    </p>
+                  </div>
+                ) : (<>
                 {selectedProvider === "codex" && (
                 <div className="flex items-center justify-between">
                   <div>
@@ -927,6 +967,7 @@ function OnboardingWizard() {
                     </p>
                   </div>
                 )}
+                </>)}
               </div>
 
               <div className="flex items-center justify-between pt-4 border-t border-zinc-900">
@@ -948,7 +989,7 @@ function OnboardingWizard() {
                   </button>
                   <button
                     type="submit"
-                    disabled={savingCredentials || !credentialValue.trim()}
+                    disabled={savingCredentials || (selectedProvider !== "antigravity" && !credentialValue.trim())}
                     className="cw-button cw-button-primary"
                   >
                     {savingCredentials ? (

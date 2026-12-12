@@ -2,10 +2,9 @@ import { canWriteRepository } from "../github/token-manager.ts";
 import type { TaskRepository, TaskRecord } from "../db/repository.ts";
 import type { EventBus } from "../events/event-bus.ts";
 import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName } from "@cloud-worker/shared";
-import { ClaudeApiKeySchema, isAntigravitySampleRepo, resolveClaudeModel } from "@cloud-worker/shared";
+import { ClaudeApiKeySchema, getHarnessForModel, resolveClaudeModel } from "@cloud-worker/shared";
 import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, prepareAntigravity, signInToAntigravity, type AgentAuthentication, type AgentProvider } from "@cloud-worker/sandbox";
 import type { ClaudeInferenceProxy } from "../auth/claude-inference-proxy.ts";
-import { initializeAntigravitySample } from "./antigravity-sample.ts";
 import {
   createPullRequest,
   formatPullRequestBody,
@@ -16,6 +15,16 @@ import {
 type TaskCredentials =
   | { provider: "codex"; authJson?: string; apiKey?: string }
   | { provider: "claude"; apiKey: string };
+
+function githubGitAuth(url: string, token: string): Record<string, string> {
+  return {
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: `http.${url}.extraHeader`,
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+    GIT_CONFIG_KEY_1: "http.followRedirects",
+    GIT_CONFIG_VALUE_1: "false",
+  };
+}
 
 function estimateTokenUsage(stdout: string, stderr: string, prompt: string): TokenUsage {
   const combined = `${stdout}\n${stderr}`;
@@ -530,10 +539,7 @@ export class TaskWorker {
       await this.updateStatus(taskId, "provisioning", "Allocating Firecracker microVM");
 
       // 2. Determine agent provider and credentials
-      const provider = task.harness ?? this.resolveProvider(task.model);
-      if (provider === "antigravity" && !isAntigravitySampleRepo(task.repo)) {
-        throw new Error("Antigravity is available on the Cloud Worker sample repository.");
-      }
+      const provider = task.harness ?? getHarnessForModel(task.model);
       const credentials: TaskCredentials | { provider: "antigravity" } | null =
         provider === "antigravity" ? { provider } : await this.resolveCredentials(provider, task.userId);
       if (!credentials) {
@@ -600,14 +606,13 @@ export class TaskWorker {
         await signInToAntigravity(sandbox);
         controller.signal.throwIfAborted();
         if ((await this.repo.getTask(taskId))?.status === "cancelled") return;
-        await this.updateStatus(taskId, "cloning", "Preparing the sample repository");
-        await initializeAntigravitySample(sandbox);
-      } else {
-        await this.setupRepository(sandbox, task);
+        await this.updateStatus(taskId, "cloning", "Cloning the GitHub repository");
       }
+      await this.setupRepository(sandbox, task, provider === "antigravity");
 
       // 5. Switch to working branch
-      await sandbox.exec(`git checkout -B "${task.workingBranch}"`, { cwd: "/workspace" });
+      const checkout = await sandbox.exec(`git checkout -B "${task.workingBranch}"`, { cwd: "/workspace" });
+      if (provider === "antigravity" && checkout.exitCode !== 0) throw new Error("Could not create the task's working branch.");
 
       if (controller.signal.aborted) {
         if (isTimedOut) {
@@ -844,8 +849,11 @@ export class TaskWorker {
           if (task.repo.installationId && this.tokenManager?.isConfigured() && hasDiff) {
             try {
               const pushToken = await this.repositoryToken(task, task.repo.installationId);
-              const freshPushUrl = `https://x-access-token:${pushToken}@github.com/${task.repo.owner}/${task.repo.repo}.git`;
-              await sandbox.exec(`git remote set-url origin "${freshPushUrl}"`, { cwd: "/workspace" });
+              const githubUrl = `https://github.com/${task.repo.owner}/${task.repo.repo}.git`;
+              if (provider !== "antigravity") {
+                const freshPushUrl = `https://x-access-token:${pushToken}@github.com/${task.repo.owner}/${task.repo.repo}.git`;
+                await sandbox.exec(`git remote set-url origin "${freshPushUrl}"`, { cwd: "/workspace" });
+              }
 
               await this.emitAndLog({
                 type: "status",
@@ -856,8 +864,10 @@ export class TaskWorker {
               });
 
               const pushResult = await sandbox.exec(
-                `git push -u origin "${task.workingBranch}"`,
-                { cwd: "/workspace", timeoutMs: 60_000 },
+                provider === "antigravity"
+                  ? `git push --no-verify "${githubUrl}" "${task.workingBranch}"`
+                  : `git push -u origin "${task.workingBranch}"`,
+                { cwd: "/workspace", timeoutMs: 60_000, env: provider === "antigravity" ? githubGitAuth(githubUrl, pushToken) : undefined },
               );
 
               if (pushResult.exitCode === 0 || pushResult.stderr.includes("Everything up-to-date")) {
@@ -1143,15 +1153,6 @@ export class TaskWorker {
   }
 
 
-  private resolveProvider(model: string): AgentProvider {
-    const lower = model.toLowerCase();
-    if (lower.includes("claude") || lower.includes("anthropic")) {
-      return "claude";
-    }
-    // Default to OpenAI Codex
-    return "codex";
-  }
-
   private requireClaudeProxy(): ClaudeInferenceProxy {
     if (!this.claudeProxy) {
       throw new Error("Claude requires an HTTPS control-plane URL reachable from E2B. Configure CLAUDE_PROXY_URL or an HTTPS APP_URL.");
@@ -1197,16 +1198,17 @@ export class TaskWorker {
     return this.tokenManager.getInstallationToken(installationId, repo);
   }
 
-  private async setupRepository(sandbox: SandboxManager, task: TaskRecord): Promise<void> {
+  private async setupRepository(sandbox: SandboxManager, task: TaskRecord, isAntigravity: boolean): Promise<void> {
     const { owner, repo, branch, baseCommit, installationId } = task.repo;
 
     const githubToken = installationId
       ? await this.repositoryToken(task, installationId)
       : undefined;
 
-    const cloneUrl = githubToken
+    const githubUrl = `https://github.com/${owner}/${repo}.git`;
+    const cloneUrl = githubToken && !isAntigravity
       ? `https://x-access-token:${githubToken}@github.com/${owner}/${repo}.git`
-      : `https://github.com/${owner}/${repo}.git`;
+      : githubUrl;
 
     const appId = this.tokenManager?.getAppId();
     const botEmail = appId ? `${appId}+cloud-worker[bot]@users.noreply.github.com` : "agent@cloud-worker.bot";
@@ -1214,20 +1216,22 @@ export class TaskWorker {
     // Attempt to clone the remote repository into /workspace
     const cloneResult = await sandbox.exec(
       `git clone --depth 50 --branch "${branch}" "${cloneUrl}" /tmp/repo_clone && cp -rn /tmp/repo_clone/. /workspace/ && rm -rf /tmp/repo_clone`,
-      { timeoutMs: 120_000 },
+      { timeoutMs: 120_000, env: isAntigravity && githubToken ? githubGitAuth(githubUrl, githubToken) : undefined },
     );
 
     if (cloneResult.exitCode === 0) {
       await sandbox.exec(`git config user.name "cloud-worker[bot]"`, { cwd: "/workspace" });
       await sandbox.exec(`git config user.email "${botEmail}"`, { cwd: "/workspace" });
-      if (githubToken) {
+      if (githubToken && !isAntigravity) {
         await sandbox.exec(`git remote set-url origin "${cloneUrl}"`, { cwd: "/workspace" });
       }
       if (baseCommit) {
-        await sandbox.exec(`git checkout "${baseCommit}"`, { cwd: "/workspace" });
+        const checkout = await sandbox.exec(`git checkout "${baseCommit}"`, { cwd: "/workspace" });
+        if (isAntigravity && checkout.exitCode !== 0) throw new Error("Could not check out the requested base commit.");
       }
       return;
     }
+    if (isAntigravity) throw new Error("Could not clone the requested GitHub repository and branch. Check repository access and try again.");
 
     // Fallback for test environments or offline repos: ensure /workspace is a valid git repository
     const checkGit = await sandbox.exec("git rev-parse --is-inside-work-tree", { cwd: "/workspace" });

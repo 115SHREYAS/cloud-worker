@@ -305,7 +305,7 @@ export class AgentSession {
       await this.config.onEvent?.([event.data]);
     };
 
-    await this.sandbox.writeFile(promptPath, `${prompt.trim()}\n\nUse node --test for the sample repository. Leave commits to Cloud Worker.`);
+    await this.sandbox.writeFile(promptPath, `${prompt.trim()}\n\nLeave commits to Cloud Worker.`);
     try {
       const result = await this.sandbox.exec(`node '${AGY_RUNNER}' run '${promptPath}' ${isContinue}`, {
         cwd,

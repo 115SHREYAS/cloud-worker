@@ -86,7 +86,7 @@ describe("Task worker queue redelivery guard", () => {
     // proving execution proceeded past the redelivery guard.
     const updated = await repo.getTask(task.id);
     expect(updated?.status).toBe("failed");
-    expect(updated?.error).toContain("No valid authentication credentials");
+    expect(updated?.error).toContain("Please connect your ChatGPT account or add an OpenAI API key in Settings.");
     expect(updated?.error).not.toContain("interrupted by a server restart");
   });
 });

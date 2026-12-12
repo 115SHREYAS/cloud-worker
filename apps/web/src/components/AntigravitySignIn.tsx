@@ -53,7 +53,7 @@ export function AntigravitySignIn({ taskId }: { taskId: string }) {
         Open Google sign-in, then paste the one-time code here and select Continue.
       </p>
       <p className="mt-1 text-xs text-zinc-400">
-        This task uses your personal Antigravity quota. Google may use interactions to improve its services. Keep confidential information out of the sample task. <a href="https://antigravity.google/terms/" target="_blank" rel="noreferrer" className="text-blue-300 underline">Google’s terms</a>
+        This task uses your personal Antigravity quota. Google may use interactions to improve its services. Avoid sharing confidential data you do not want sent to Google. <a href="https://antigravity.google/terms/" target="_blank" rel="noreferrer" className="text-blue-300 underline">Google’s terms</a>
       </p>
       {submitted ? (
         <p role="status" className="mt-3 text-xs text-zinc-300">Verifying sign-in…</p>

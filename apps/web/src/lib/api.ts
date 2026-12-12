@@ -9,6 +9,7 @@ import type {
   UpdateOnboardingInput,
   UserSettings,
   ModelOption,
+  Harness,
   AntigravityAuthChallenge,
   AntigravityVerificationChallenge,
 } from "@cloud-worker/shared";
@@ -331,7 +332,7 @@ export async function cancelProviderLoginFlow(flowId: string): Promise<{ ok: boo
 }
 
 export async function fetchAvailableModels(
-  harness?: "codex" | "claude",
+  harness?: Harness,
   authMode?: "subscription" | "api_key",
 ): Promise<ModelOption[]> {
   try {

@@ -1,13 +1,13 @@
 import Image from "next/image";
 import { Sparkles } from "lucide-react";
-import type { Harness, ModelOption } from "@cloud-worker/shared";
+import type { Harness } from "@cloud-worker/shared";
 
-const providerIcons = {
+const providerIcons: Record<"codex" | "claude", string> = {
   // https://marketplace.visualstudio.com/items?itemName=openai.chatgpt
   codex: "/providers/codex.png",
   // https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code
   claude: "/providers/claude-code.png",
-} satisfies Record<ModelOption["provider"], string>;
+};
 
 export function ProviderIcon({
   provider,

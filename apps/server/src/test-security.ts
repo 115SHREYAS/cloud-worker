@@ -32,11 +32,11 @@ import { TaskWorker } from "./queue/task-worker.ts";
 import { createServer } from "./server.ts";
 import { createSessionToken } from "./security/session.ts";
 import { encryptCredential, decryptCredential } from "./security/crypto.ts";
-import { ANTIGRAVITY_SAMPLE_REPO, TaskSchema } from "@cloud-worker/shared";
+import { TaskSchema } from "@cloud-worker/shared";
 import { z } from "zod";
 
 describe("Phase 6 Security & Hardening Controls", () => {
-  it("scopes Antigravity sign-in to the task owner and the sample repository", async () => {
+  it("scopes Antigravity sign-in and verification to the task owner", async () => {
     const repo = new MemoryTaskRepository();
     const eventBus = new MemoryEventBus();
     const enqueued: string[] = [];
@@ -53,10 +53,19 @@ describe("Phase 6 Security & Hardening Controls", () => {
     });
     const owner = headersFor("antigravity-owner");
     const other = headersFor("antigravity-other");
-    const input = { harness: "antigravity", model: "antigravity", prompt: "Add one test", repo: ANTIGRAVITY_SAMPLE_REPO };
+    const input = { harness: "antigravity", model: "antigravity", prompt: "Add one test", repo: { owner: "example", repo: "project", branch: "release" } };
     try {
-      const invalid = await fetch(tasksUrl, { method: "POST", headers: owner, body: JSON.stringify({ ...input, repo: { owner: "example", repo: "private" } }) });
-      expect(invalid.status).toBe(400);
+      const modelsRes = await fetch(new URL("/api/models?harness=antigravity", server.url), { headers: owner });
+      expect(modelsRes.status).toBe(200);
+      expect(await modelsRes.json()).toMatchObject({ models: [{ id: "antigravity", provider: "antigravity" }] });
+      expect((await fetch(new URL("/api/models?harness=unknown", server.url), { headers: owner })).status).toBe(400);
+
+      const unowned = await fetch(tasksUrl, {
+        method: "POST",
+        headers: owner,
+        body: JSON.stringify({ ...input, repo: { ...input.repo, installationId: 999999 } }),
+      });
+      expect(unowned.status).toBe(400);
       const created = await fetch(tasksUrl, { method: "POST", headers: owner, body: JSON.stringify(input) });
       expect(created.status).toBe(201);
       const { task } = z.object({ task: TaskSchema }).parse(await created.json());

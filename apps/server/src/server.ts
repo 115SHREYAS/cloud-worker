@@ -7,7 +7,7 @@ import {
   AVAILABLE_MODELS,
   AntigravityCodeSchema,
   AntigravityVerificationRetrySchema,
-  isAntigravitySampleRepo,
+  HarnessSchema,
   type StreamEvent,
   type GitHubInstallation,
 } from "@cloud-worker/shared";
@@ -215,9 +215,6 @@ export function createServer(options: ServerOptions) {
           }
 
           const input = parsed.data;
-          if (isAntigravitySampleRepo(input.repo) !== (input.harness === "antigravity")) {
-            return Response.json({ error: "Use Google Antigravity with the Cloud Worker sample repository." }, { status: 400, headers: CORS_HEADERS });
-          }
           const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           const workingBranch = `agent/patch-${taskId}`;
 
@@ -1205,12 +1202,17 @@ export function createServer(options: ServerOptions) {
         // List models filtered by agent harness
         if (path === "/api/models" && method === "GET") {
           if (!session) return unauthorized(CORS_HEADERS);
-          const harness = url.searchParams.get("harness") as "codex" | "claude" | null;
+          const requestedHarness = url.searchParams.get("harness");
+          const parsedHarness = HarnessSchema.safeParse(requestedHarness);
+          if (requestedHarness !== null && !parsedHarness.success) {
+            return Response.json({ error: "Unknown agent provider." }, { status: 400, headers: CORS_HEADERS });
+          }
+          const harness = parsedHarness.success ? parsedHarness.data : undefined;
           const authModeParam = url.searchParams.get("authMode");
 
           // Check if an API key is provided by the user for this harness
           let hasApiKey = authModeParam === "api_key";
-          if (!hasApiKey && harness) {
+          if (!hasApiKey && (harness === "codex" || harness === "claude")) {
             const dbRecord = await repo.getAuthSessionRecord(harness, session.sub);
             if (dbRecord?.authMode === "api_key") {
               hasApiKey = true;

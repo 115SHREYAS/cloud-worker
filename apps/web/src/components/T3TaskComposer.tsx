@@ -3,12 +3,12 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import {
   AVAILABLE_MODELS,
-  ANTIGRAVITY_SAMPLE_REPO,
   DEFAULT_CLAUDE_MODEL,
   getAvailableModels,
-  isAntigravitySampleRepo,
+  getHarnessForModel,
   resolveClaudeModel,
   type CreateTaskInput,
+  type Harness,
   type ReasoningEffort,
   type ModelOption,
 } from "@cloud-worker/shared";
@@ -27,7 +27,6 @@ import {
   Search,
   Loader2,
   ArrowRight,
-  Sparkles,
 } from "lucide-react";
 import { ProviderIcon } from "./ProviderIcon";
 
@@ -60,8 +59,6 @@ interface T3TaskComposerProps {
   onOpenRepositorySettings?: () => void;
 }
 
-const SAMPLE_PROMPT = "Add support for a custom greeting and cover it with a test.";
-
 const reasoningOptions = [
   { value: "none", label: "None" },
   { value: "low", label: "Low" },
@@ -80,26 +77,23 @@ export function T3TaskComposer({
   defaultAuthMode = "subscription",
   onOpenRepositorySettings,
 }: T3TaskComposerProps) {
-  const isSample = !!selectedRepo && isAntigravitySampleRepo(selectedRepo);
-  const [prompt, setPrompt] = useState(() => isSample ? SAMPLE_PROMPT : "");
+  const [prompt, setPrompt] = useState("");
 
   // Harness & Model selection
-  const [harness, setHarness] = useState<"codex" | "claude">(() => {
-    return defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
-  });
+  const [harness, setHarness] = useState<Harness>(() => getHarnessForModel(defaultModel));
   const [harnessAuthMode, setHarnessAuthMode] = useState<"subscription" | "api_key">(() => {
     return defaultAuthMode === "api_key" ? "api_key" : "subscription";
   });
   const [harnessModels, setHarnessModels] = useState<ModelOption[]>(() => {
-    const initialProvider = defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
+    const initialProvider = getHarnessForModel(defaultModel);
     return getAvailableModels(initialProvider, initialProvider === "claude" || defaultAuthMode === "api_key");
   });
   const [selectedModelId, setSelectedModelId] = useState<string>(() => {
-    const initialProvider = defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
+    const initialProvider = getHarnessForModel(defaultModel);
     const available = getAvailableModels(initialProvider, initialProvider === "claude" || defaultAuthMode === "api_key");
     const found = available.find((m) => m.id === resolveClaudeModel(defaultModel));
     if (found) return found.id;
-    return available[0]?.id || (initialProvider === "claude" ? DEFAULT_CLAUDE_MODEL : "codex");
+    return available[0]?.id || (initialProvider === "claude" ? DEFAULT_CLAUDE_MODEL : initialProvider === "antigravity" ? "antigravity" : "codex");
   });
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("medium");
 
@@ -130,12 +124,14 @@ export function T3TaskComposer({
   useEffect(() => {
     let ignore = false;
     async function loadModels() {
-      const authStatus = await fetchAuthStatus(harness).catch(() => null);
+      const authStatus = harness === "antigravity" ? null : await fetchAuthStatus(harness).catch(() => null);
       const mode = harness === "claude"
         ? "api_key"
-        : authStatus?.authMode || (defaultAuthMode === "api_key" ? "api_key" : "subscription");
+        : harness === "antigravity"
+          ? undefined
+          : authStatus?.authMode || (defaultAuthMode === "api_key" ? "api_key" : "subscription");
       if (ignore) return;
-      if (harness === "codex") setHarnessAuthMode(mode);
+      if (harness === "codex" && mode) setHarnessAuthMode(mode);
 
       const fetched = await fetchAvailableModels(harness, mode).catch(() => []);
       if (ignore) return;
@@ -150,7 +146,7 @@ export function T3TaskComposer({
 
   // Fetch real branches from GitHub whenever selectedRepo changes
   useEffect(() => {
-    if (!selectedRepo || isAntigravitySampleRepo(selectedRepo)) return;
+    if (!selectedRepo) return;
 
     const repo = selectedRepo;
     let ignore = false;
@@ -264,11 +260,11 @@ export function T3TaskComposer({
     return branches.filter((b) => b.name.toLowerCase().includes(q));
   }, [branches, branchSearch]);
 
-  const handleSelectHarness = (newHarness: "codex" | "claude") => {
+  const handleSelectHarness = (newHarness: Harness) => {
     setHarness(newHarness);
 
     // Pick first available model for this harness
-    const hasApiKey = newHarness === "claude" || harnessAuthMode === "api_key";
+    const hasApiKey = newHarness === "claude" || (newHarness === "codex" && harnessAuthMode === "api_key");
     const newModels = getAvailableModels(newHarness, hasApiKey);
     if (newModels.length > 0) {
       setHarnessModels(newModels);
@@ -282,19 +278,19 @@ export function T3TaskComposer({
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedRepo) return;
-    if (!prompt.trim() || isSubmitting || (!isSample && isFetchingBranches)) return;
+    if (!prompt.trim() || isSubmitting || isFetchingBranches) return;
 
     await onSubmit({
       repo: {
         owner: selectedRepo.owner,
         repo: selectedRepo.repo,
-        branch: isSample ? ANTIGRAVITY_SAMPLE_REPO.branch : selectedBranch || selectedRepo.branch || "main",
+        branch: selectedBranch || selectedRepo.branch || "main",
         installationId: selectedRepo.installationId,
       },
       prompt: prompt.trim(),
-      harness: isSample ? "antigravity" : harness,
-      model: isSample ? "antigravity" : selectedModelObj.id,
-      reasoningEffort: !isSample && selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
+      harness,
+      model: selectedModelObj.id,
+      reasoningEffort: selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
     });
   };
 
@@ -318,18 +314,6 @@ export function T3TaskComposer({
           <p className="mt-2 text-sm leading-relaxed text-zinc-400">
             Pick a GitHub repository to start a new thread.
           </p>
-          <button
-            type="button"
-            onClick={() => {
-              onSelectRepo(ANTIGRAVITY_SAMPLE_REPO);
-              setSelectedBranch("main");
-              setPrompt(SAMPLE_PROMPT);
-            }}
-            className="mt-5 inline-flex items-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-200 hover:bg-blue-500/20"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Try Google Antigravity on a sample repo
-          </button>
 
           {/* Repo Selection Box */}
           <div className="mt-6 w-full rounded-xl border border-line bg-panel p-2 sm:p-3">
@@ -578,13 +562,10 @@ export function T3TaskComposer({
           />
 
           <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] items-center gap-1 border-t border-line pt-2.5 sm:gap-2">
-            {isSample ? (
-              <span className="col-span-3 inline-flex items-center gap-2 text-xs text-zinc-300">
-                <Sparkles size={15} className="shrink-0 text-accent" />
-                Google Antigravity · Sign in to start this task
-              </span>
-            ) : <>
-            <label className="cw-composer-trigger relative grid size-9 place-items-center" title={harness === "codex" ? "OpenAI Codex" : "Claude Agent"}>
+            <label
+              className="cw-composer-trigger relative grid size-9 place-items-center"
+              title={harness === "codex" ? "OpenAI Codex" : harness === "claude" ? "Claude Agent" : "Google Antigravity"}
+            >
               <ProviderIcon provider={harness} />
               <ChevronDown size={9} className="pointer-events-none absolute right-0.5 bottom-1 text-zinc-500" />
               <select
@@ -592,12 +573,13 @@ export function T3TaskComposer({
                 value={harness}
                 onChange={(event) => {
                   const provider = event.target.value;
-                  if (provider === "codex" || provider === "claude") handleSelectHarness(provider);
+                  if (provider === "codex" || provider === "claude" || provider === "antigravity") handleSelectHarness(provider);
                 }}
                 className="absolute inset-0 size-full cursor-pointer opacity-0"
               >
                 <option value="codex">OpenAI Codex</option>
                 <option value="claude">Claude Agent</option>
+                <option value="antigravity">Google Antigravity</option>
               </select>
             </label>
 
@@ -642,10 +624,9 @@ export function T3TaskComposer({
               <ChevronDown size={13} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-zinc-500" />
             </label>
 
-            </>}
             <button
               type="submit"
-              disabled={!prompt.trim() || isSubmitting || (!isSample && isFetchingBranches)}
+              disabled={!prompt.trim() || isSubmitting || isFetchingBranches}
               className="cw-button cw-button-primary ml-1 size-9 p-0"
               aria-label="Start task"
               title="Start task"
@@ -653,6 +634,12 @@ export function T3TaskComposer({
               {isSubmitting ? <Loader2 size={16} className="motion-safe:animate-spin" /> : <ArrowUp size={17} />}
             </button>
           </div>
+
+          {harness === "antigravity" && (
+            <p className="mt-2 border-t border-line/60 pt-2 text-xs text-zinc-400">
+              Google Antigravity asks you to sign in to Google when this task starts.
+            </p>
+          )}
         </form>
       </div>
     </div>

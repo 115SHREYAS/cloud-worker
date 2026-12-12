@@ -10,7 +10,7 @@ import {
   UserSchema,
   SaveCredentialsInputSchema,
   UserSettingsSchema,
-  ANTIGRAVITY_SAMPLE_REPO,
+  getAvailableModels,
   AntigravityAuthChallengeSchema,
   AntigravityCodeSchema,
   AntigravityVerificationUrlSchema,
@@ -21,9 +21,11 @@ import {
 describe("Domain contracts (@cloud-worker/shared)", () => {
   it("accepts a task-scoped Antigravity request and only a Google code challenge", () => {
     const task = CreateTaskInputSchema.parse({
-      harness: "antigravity", model: "antigravity", repo: ANTIGRAVITY_SAMPLE_REPO, prompt: "Add a greeting test",
+      model: "antigravity", repo: { owner: "example", repo: "project", branch: "release", installationId: 123 }, prompt: "Add a regression test",
     });
     expect(task.harness).toBe("antigravity");
+    expect(task.repo).toEqual({ owner: "example", repo: "project", branch: "release", installationId: 123 });
+    expect(getAvailableModels("antigravity").map((model) => model.id)).toEqual(["antigravity"]);
     expect(TaskStatusSchema.parse("awaiting_auth")).toBe("awaiting_auth");
     expect(TaskStatusSchema.parse("awaiting_verification")).toBe("awaiting_verification");
     const url = new URL("https://accounts.google.com/o/oauth2/auth");

@@ -637,7 +637,28 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
                 </div>
               )}
 
-              <div className="space-y-3">{providerRow("codex")}{providerRow("claude")}</div>
+              <div className="space-y-3">
+                {providerRow("codex")}
+                {providerRow("claude")}
+                <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <ProviderIcon provider="antigravity" size={24} />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-zinc-100">Google Antigravity</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-300 border border-blue-500/20">
+                            Per-task sign-in
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          No stored credentials needed. Selecting Antigravity prompts you to sign in to Google when each task starts.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>
