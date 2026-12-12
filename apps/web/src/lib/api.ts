@@ -1,5 +1,6 @@
 import type {
   CreateTaskInput,
+  ConnectedProvider,
   Task,
   StreamEvent,
   GitHubInstallation,
@@ -95,7 +96,7 @@ export async function fetchTaskLogs(id: string): Promise<StreamEvent[]> {
 }
 
 export async function fetchAuthStatus(
-  provider: "codex" | "claude",
+  provider: ConnectedProvider,
 ): Promise<{ provider: string; configured: boolean; authMode?: "subscription" | "api_key" }> {
   const res = await fetch(`${API_BASE}/api/auth/session/${provider}`);
   if (!res.ok) {
@@ -294,7 +295,7 @@ export async function cancelProviderLoginFlow(flowId: string): Promise<{ ok: boo
 }
 
 export async function fetchAvailableModels(
-  harness?: "codex" | "claude",
+  harness?: ConnectedProvider,
   authMode?: "subscription" | "api_key",
 ): Promise<ModelOption[]> {
   try {

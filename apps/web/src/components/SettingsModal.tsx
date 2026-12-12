@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import type { GitHubRepository, UserPublicProfile } from "@cloud-worker/shared";
+import type { ConnectedProvider, GitHubRepository, UserPublicProfile } from "@cloud-worker/shared";
 import {
   fetchAuthStatus,
   saveUserCredentials,
@@ -30,7 +30,7 @@ import {
 import { ProviderIcon } from "./ProviderIcon";
 import { RepositorySettings } from "./RepositorySettings";
 
-type Provider = "codex" | "claude";
+type Provider = ConnectedProvider;
 export type SettingsTab = "account" | "repositories" | "inference";
 
 const settingsTabs = [
@@ -68,16 +68,25 @@ const PROVIDER_META: Record<
     keyUrl: "https://platform.claude.com/settings/keys",
     keyHint: "Usage is billed to your Claude Console account.",
   },
+  opencode: {
+    name: "OpenCode",
+    tagline: "Runs OpenCode in your sandbox with your OpenCode Go subscription.",
+    keyPlaceholder: "oc_sk_...",
+    keyUrl: "https://opencode.ai/docs/console/api/#personal-api-keys",
+    keyHint: "Create a Models only key in the OpenCode Console workspace that has your Go plan.",
+  },
 };
 
 async function loadProviderStatuses(): Promise<Record<Provider, StatusInfo>> {
-  const [codex, claude] = await Promise.all([
+  const [codex, claude, opencode] = await Promise.all([
     fetchAuthStatus("codex").catch((): StatusInfo => ({ configured: false })),
     fetchAuthStatus("claude").catch((): StatusInfo => ({ configured: false })),
+    fetchAuthStatus("opencode").catch((): StatusInfo => ({ configured: false })),
   ]);
   return {
     codex: { configured: codex.configured, authMode: codex.authMode },
     claude: { configured: claude.configured, authMode: claude.authMode },
+    opencode: { configured: opencode.configured, authMode: opencode.authMode },
   };
 }
 
@@ -94,6 +103,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
   const [statuses, setStatuses] = useState<Record<Provider, StatusInfo | null>>({
     codex: null,
     claude: null,
+    opencode: null,
   });
   const [connectingProvider, setConnectingProvider] = useState<Provider | null>(null);
   const [activeFlow, setActiveFlow] = useState<ProviderAuthFlow | null>(null);
@@ -637,7 +647,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
                 </div>
               )}
 
-              <div className="space-y-3">{providerRow("codex")}{providerRow("claude")}</div>
+              <div className="space-y-3">{providerRow("codex")}{providerRow("claude")}{providerRow("opencode")}</div>
             </div>
           )}
         </div>

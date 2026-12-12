@@ -3,12 +3,13 @@ import type {
   CodexSdkUsageSummary,
   ClaudeSdkUsageSummary,
   FileEntry,
+  ConnectedProvider,
   StreamEvent,
 } from "@cloud-worker/shared";
 
 export type AgentSdkUsageSummary = CodexSdkUsageSummary | ClaudeSdkUsageSummary;
 
-export type AgentProvider = "codex" | "claude";
+export type AgentProvider = ConnectedProvider;
 
 export interface SandboxManagerConfig {
   template?: string;
@@ -54,9 +55,12 @@ export interface ClaudeProxyConnection {
   token: string;
 }
 
+export type OpenCodeProxyConnection = ClaudeProxyConnection;
+
 export type AgentAuthentication =
   | { provider?: "codex"; authJson?: string; apiKey?: string }
-  | { provider: "claude"; claudeProxy: ClaudeProxyConnection };
+  | { provider: "claude"; claudeProxy: ClaudeProxyConnection }
+  | { provider: "opencode"; openCodeProxy: OpenCodeProxyConnection };
 
 export type AgentSessionConfig = AgentAuthentication & {
   model?: string;

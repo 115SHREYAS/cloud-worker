@@ -4,6 +4,10 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import {
   AVAILABLE_MODELS,
   DEFAULT_CLAUDE_MODEL,
+  DEFAULT_OPENCODE_MODEL,
+  ConnectedProviderSchema,
+  resolveTaskProvider,
+  type ConnectedProvider,
   getAvailableModels,
   resolveClaudeModel,
   type CreateTaskInput,
@@ -78,22 +82,22 @@ export function T3TaskComposer({
   const [prompt, setPrompt] = useState("");
 
   // Harness & Model selection
-  const [harness, setHarness] = useState<"codex" | "claude">(() => {
-    return defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
+  const [harness, setHarness] = useState<ConnectedProvider>(() => {
+    return resolveTaskProvider(defaultModel);
   });
   const [harnessAuthMode, setHarnessAuthMode] = useState<"subscription" | "api_key">(() => {
     return defaultAuthMode === "api_key" ? "api_key" : "subscription";
   });
   const [harnessModels, setHarnessModels] = useState<ModelOption[]>(() => {
-    const initialProvider = defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
-    return getAvailableModels(initialProvider, initialProvider === "claude" || defaultAuthMode === "api_key");
+    const initialProvider = resolveTaskProvider(defaultModel);
+    return getAvailableModels(initialProvider, initialProvider !== "codex" || defaultAuthMode === "api_key");
   });
   const [selectedModelId, setSelectedModelId] = useState<string>(() => {
-    const initialProvider = defaultModel.toLowerCase().includes("claude") ? "claude" : "codex";
-    const available = getAvailableModels(initialProvider, initialProvider === "claude" || defaultAuthMode === "api_key");
+    const initialProvider = resolveTaskProvider(defaultModel);
+    const available = getAvailableModels(initialProvider, initialProvider !== "codex" || defaultAuthMode === "api_key");
     const found = available.find((m) => m.id === resolveClaudeModel(defaultModel));
     if (found) return found.id;
-    return available[0]?.id || (initialProvider === "claude" ? DEFAULT_CLAUDE_MODEL : "codex");
+    return available[0]?.id || { claude: DEFAULT_CLAUDE_MODEL, opencode: DEFAULT_OPENCODE_MODEL, codex: "codex" }[initialProvider];
   });
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("medium");
 
@@ -125,7 +129,7 @@ export function T3TaskComposer({
     let ignore = false;
     async function loadModels() {
       const authStatus = await fetchAuthStatus(harness).catch(() => null);
-      const mode = harness === "claude"
+      const mode = harness !== "codex"
         ? "api_key"
         : authStatus?.authMode || (defaultAuthMode === "api_key" ? "api_key" : "subscription");
       if (ignore) return;
@@ -258,11 +262,11 @@ export function T3TaskComposer({
     return branches.filter((b) => b.name.toLowerCase().includes(q));
   }, [branches, branchSearch]);
 
-  const handleSelectHarness = (newHarness: "codex" | "claude") => {
+  const handleSelectHarness = (newHarness: ConnectedProvider) => {
     setHarness(newHarness);
 
     // Pick first available model for this harness
-    const hasApiKey = newHarness === "claude" || harnessAuthMode === "api_key";
+    const hasApiKey = newHarness !== "codex" || harnessAuthMode === "api_key";
     const newModels = getAvailableModels(newHarness, hasApiKey);
     if (newModels.length > 0) {
       setHarnessModels(newModels);
@@ -559,20 +563,21 @@ export function T3TaskComposer({
           />
 
           <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] items-center gap-1 border-t border-line pt-2.5 sm:gap-2">
-            <label className="cw-composer-trigger relative grid size-9 place-items-center" title={harness === "codex" ? "OpenAI Codex" : "Claude Agent"}>
+            <label className="cw-composer-trigger relative grid size-9 place-items-center" title={{ codex: "OpenAI Codex", claude: "Claude Agent", opencode: "OpenCode" }[harness]}>
               <ProviderIcon provider={harness} />
               <ChevronDown size={9} className="pointer-events-none absolute right-0.5 bottom-1 text-zinc-500" />
               <select
                 aria-label="Agent"
                 value={harness}
                 onChange={(event) => {
-                  const provider = event.target.value;
-                  if (provider === "codex" || provider === "claude") handleSelectHarness(provider);
+                  const provider = ConnectedProviderSchema.safeParse(event.target.value);
+                  if (provider.success) handleSelectHarness(provider.data);
                 }}
                 className="absolute inset-0 size-full cursor-pointer opacity-0"
               >
                 <option value="codex">OpenAI Codex</option>
                 <option value="claude">Claude Agent</option>
+                <option value="opencode">OpenCode</option>
               </select>
             </label>
 

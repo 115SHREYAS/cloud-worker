@@ -4,7 +4,7 @@ import { Brand, SiteHeader } from "../../components/Brand";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { useEffect, useState, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { DEFAULT_CLAUDE_MODEL } from "@cloud-worker/shared";
+import { DEFAULT_CLAUDE_MODEL, DEFAULT_OPENCODE_MODEL, type ConnectedProvider } from "@cloud-worker/shared";
 import type {
   UserPublicProfile,
   GitHubInstallation,
@@ -84,9 +84,9 @@ function OnboardingWizard() {
   const [justLinked, setJustLinked] = useState(false);
 
   // Step 3 state: Agent Credentials
-  const [selectedProvider, setSelectedProvider] = useState<"codex" | "claude">("codex");
+  const [selectedProvider, setSelectedProvider] = useState<ConnectedProvider>("codex");
   const [codexAuthMode, setCodexAuthMode] = useState<"subscription" | "api_key">("subscription");
-  const authMode = selectedProvider === "claude" ? "api_key" : codexAuthMode;
+  const authMode = selectedProvider === "codex" ? codexAuthMode : "api_key";
   const [credentialValue, setCredentialValue] = useState("");
   const [savingCredentials, setSavingCredentials] = useState(false);
   const [credentialError, setCredentialError] = useState<string | null>(null);
@@ -113,7 +113,7 @@ function OnboardingWizard() {
     try {
       await updateOnboarding({
         onboardingCompleted: true,
-        defaultModel: selectedProvider === "claude" ? DEFAULT_CLAUDE_MODEL : "codex",
+        defaultModel: { codex: "codex", claude: DEFAULT_CLAUDE_MODEL, opencode: DEFAULT_OPENCODE_MODEL }[selectedProvider],
         defaultAuthMode: authMode,
       });
     } catch (err) {
@@ -311,7 +311,7 @@ function OnboardingWizard() {
     }
   };
 
-  const selectProvider = (provider: "codex" | "claude") => {
+  const selectProvider = (provider: ConnectedProvider) => {
     if (provider === selectedProvider) return;
     setSelectedProvider(provider);
     setCredentialValue("");
@@ -332,9 +332,9 @@ function OnboardingWizard() {
     setSavingCredentials(true);
     try {
       const credential = credentialValue.trim();
-      await saveUserCredentials(selectedProvider === "claude"
-        ? { provider: "claude", authMode: "api_key", credential }
-        : { provider: "codex", authMode: codexAuthMode, credential });
+      await saveUserCredentials(selectedProvider === "codex"
+        ? { provider: selectedProvider, authMode: codexAuthMode, credential }
+        : { provider: selectedProvider, authMode: "api_key", credential });
       await finishOnboarding();
     } catch (err) {
       setCredentialError(err instanceof Error ? err.message : "Failed to save credentials.");
@@ -460,7 +460,7 @@ function OnboardingWizard() {
                     CLI agent harnesses
                   </h2>
                   <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                    Runs OpenAI Codex or Claude Agent inside the VM with the credentials you connect.
+                    Runs Codex, Claude Agent, or OpenCode inside the VM with the provider you connect.
                   </p>
                 </div>
               </div>
@@ -625,7 +625,7 @@ function OnboardingWizard() {
                 Configure your default agent and credentials
               </h1>
               <p className="text-sm text-zinc-400 max-w-2xl leading-relaxed">
-                Connect Codex with ChatGPT or an OpenAI API key, or connect Claude Agent with a Claude Console API key.
+                Choose a provider and connect your own account.
               </p>
             </div>
 
@@ -638,7 +638,7 @@ function OnboardingWizard() {
               )}
 
               {/* Provider Selection */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <button
                   type="button"
                   onClick={() => selectProvider("codex")}
@@ -684,6 +684,26 @@ function OnboardingWizard() {
                   </div>
                   <p className="text-xs text-zinc-400 leading-relaxed">
                     Runs tasks with the Claude Agent SDK and bills usage to your Claude Console account.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => selectProvider("opencode")}
+                  disabled={isStartingFlow}
+                  className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${selectedProvider === "opencode"
+                    ? "border-blue-500/80 bg-zinc-900/90 shadow-xs"
+                    : "border-zinc-800 bg-zinc-950 hover:bg-zinc-900/50"}`}
+                >
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                      <ProviderIcon provider="opencode" size={20} />
+                      OpenCode
+                    </span>
+                    {selectedProvider === "opencode" && <span className="h-2 w-2 rounded-full bg-blue-400" />}
+                  </div>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    Run tasks with the OpenCode CLI on your OpenCode Go plan.
                   </p>
                 </button>
               </div>
@@ -872,14 +892,14 @@ function OnboardingWizard() {
                   <div className="space-y-3 pt-2">
                     <div className="flex items-center justify-between">
                       <label htmlFor="api-key-input" className="block text-xs font-medium text-zinc-300">
-                        {selectedProvider === "codex" ? "OpenAI API Key" : "Anthropic API Key"}
+                        {{ codex: "OpenAI API Key", claude: "Anthropic API Key", opencode: "OpenCode Go API key" }[selectedProvider]}
                       </label>
                       <a
-                        href={
-                          selectedProvider === "codex"
-                            ? "https://platform.openai.com/api-keys"
-                            : "https://platform.claude.com/settings/keys"
-                        }
+                        href={{
+                          codex: "https://platform.openai.com/api-keys",
+                          claude: "https://platform.claude.com/settings/keys",
+                          opencode: "https://opencode.ai/docs/console/api/#personal-api-keys",
+                        }[selectedProvider]}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 transition-colors"
@@ -893,11 +913,15 @@ function OnboardingWizard() {
                       type="password"
                       value={credentialValue}
                       onChange={(e) => setCredentialValue(e.target.value)}
-                      placeholder={selectedProvider === "codex" ? "sk-proj-..." : "sk-ant-api03-..."}
+                      placeholder={{ codex: "sk-proj-...", claude: "sk-ant-api03-...", opencode: "oc_sk_..." }[selectedProvider]}
                       className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden"
                     />
                     <p className="text-[11px] text-zinc-500">
-                      Pay-per-use key, billed to that {selectedProvider === "codex" ? "OpenAI" : "Anthropic"} account.
+                      {{
+                        codex: "Usage is billed to your OpenAI account.",
+                        claude: "Usage is billed to your Claude Console account.",
+                        opencode: "Use a Models only key from the workspace with your OpenCode Go plan.",
+                      }[selectedProvider]}
                     </p>
                   </div>
                 )}

@@ -20,7 +20,9 @@ import {
   parseClaudeRunnerLine,
   mapClaudeSdkEvent,
   summarizeClaudeResultUsage,
+  StreamEventSchema,
 } from "@cloud-worker/shared";
+import { OPENCODE_DIR, OPENCODE_RUNNER, OPENCODE_RUNTIME_MODEL } from "./opencode";
 import {
   ensureCodexSdkRunner,
   CODEX_RUNNER_SCRIPT,
@@ -64,6 +66,10 @@ export class AgentSession {
     const timeoutMs = this.config.timeoutMs ?? 600_000; // 10 minutes default
     const startTime = Date.now();
     const isContinue = runOptions?.isContinue ?? this.config.isContinue ?? false;
+
+    if (this.config.provider === "opencode") {
+      return this.runOpenCode(prompt, isContinue, this.config.openCodeProxy.token);
+    }
 
     // 1. Inject subscription authentication or API key
     await this.injectAuth(provider);
@@ -236,7 +242,7 @@ export class AgentSession {
       }
 
       // Always capture refreshed auth credentials even if run failed or timed out
-      if (this.config.provider !== "claude" && this.config.authJson && !this.config.apiKey) {
+      if ((this.config.provider === undefined || this.config.provider === "codex") && this.config.authJson && !this.config.apiKey) {
         refreshedAuthJson = await this.captureRefreshedAuth();
       }
     }
@@ -267,6 +273,60 @@ export class AgentSession {
       sdkUsage,
       finalMessage,
     };
+  }
+
+  private async runOpenCode(prompt: string, isContinue: boolean, token: string): Promise<AgentSessionResult> {
+    const cwd = this.config.cwd ?? "/workspace";
+    const startCommit = await this.getCurrentCommit(cwd);
+    const promptPath = `${OPENCODE_DIR}/prompt.txt`;
+    let output = "";
+    let finalMessage: string | undefined;
+    let sdkUsage: AgentSdkUsageSummary | undefined;
+    const taskId = this.config.taskId;
+    const emitLine = async (line: string) => {
+      if (!line) return;
+      let entry: unknown;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (typeof entry !== "object" || entry === null) return;
+      const event = StreamEventSchema.safeParse({ ...entry, taskId: taskId ?? this.sandbox.sandboxId, timestamp: Date.now() });
+      if (!event.success) return;
+      if (event.data.type === "agent_message") finalMessage = event.data.message;
+      if (event.data.type === "usage") {
+        const { inputTokens, cachedInputTokens, outputTokens, totalTokens } = event.data;
+        sdkUsage = { inputTokens, cachedInputTokens, outputTokens, totalTokens };
+      }
+      if (taskId) await this.config.onEvent?.([event.data]);
+    };
+
+    await this.sandbox.writeFile(promptPath, `Leave commits to Cloud Worker.\n\n${prompt.trim()}`);
+    try {
+      const command = `node '${OPENCODE_RUNNER}' '${promptPath}' ${isContinue} '${OPENCODE_RUNTIME_MODEL}'`;
+      const result = await this.sandbox.exec(command, {
+        env: { CLOUD_WORKER_OPENCODE_TOKEN: token },
+        cwd,
+        timeoutMs: this.config.timeoutMs ?? 600_000,
+        onStdout: async (chunk) => {
+          const lines = (output + chunk).split("\n");
+          output = lines.pop() ?? "";
+          for (const line of lines) await emitLine(line);
+        },
+      });
+      await emitLine(output);
+      return {
+        ...result,
+        stdout: finalMessage ?? "",
+        stderr: result.exitCode === null ? "The OpenCode turn was interrupted or timed out." : result.stderr,
+        diff: result.exitCode === 0 && !this.config.signal?.aborted ? await this.captureFullDiff(cwd, startCommit) : "",
+        finalMessage,
+        sdkUsage,
+      };
+    } finally {
+      await this.sandbox.sandbox.files.remove(promptPath).catch(() => {});
+    }
   }
 
   private async ensureCodexSdk(): Promise<boolean> {
@@ -415,7 +475,7 @@ export class AgentSession {
       CODEX_HOME: "/home/user/.codex",
     };
 
-    if (this.config.provider !== "claude" && this.config.apiKey) {
+    if ((this.config.provider === undefined || this.config.provider === "codex") && this.config.apiKey) {
       env.OPENAI_API_KEY = this.config.apiKey;
     }
     if (this.config.model && this.config.model !== "codex") {
@@ -492,7 +552,7 @@ export class AgentSession {
   }
 
   private async injectAuth(provider: AgentProvider): Promise<void> {
-    if (this.config.provider !== "claude" && provider === "codex") {
+    if ((this.config.provider === undefined || this.config.provider === "codex") && provider === "codex") {
       if (this.config.authJson) {
         const trimmed = this.config.authJson.trim();
         const content = trimmed.startsWith("{")
@@ -568,7 +628,7 @@ export class AgentSession {
       env.CODEX_HOME = "/home/user/.codex";
     }
 
-    if (this.config.provider !== "claude" && provider === "codex" && this.config.apiKey) {
+    if ((this.config.provider === undefined || this.config.provider === "codex") && provider === "codex" && this.config.apiKey) {
       env.OPENAI_API_KEY = this.config.apiKey;
     }
 

@@ -2,13 +2,16 @@ import { z } from "zod";
 import {
   CreateTaskInputSchema,
   ClaudeApiKeySchema,
+  ConnectedProviderSchema,
+  DEFAULT_OPENCODE_MODEL,
+  OpenCodeGoKeySchema,
+  resolveTaskProvider,
   SaveCredentialsInputSchema,
   UpdateOnboardingInputSchema,
   AVAILABLE_MODELS,
   type StreamEvent,
   type GitHubInstallation,
 } from "@cloud-worker/shared";
-import type { AgentProvider } from "@cloud-worker/sandbox";
 import type { TaskRepository } from "./db/repository.ts";
 import type { EventBus } from "./events/event-bus.ts";
 import { dedupeReplayOverlap } from "./events/replay.ts";
@@ -30,6 +33,7 @@ import {
 import { randomBytes } from "crypto";
 import { providerAuthRelay } from "./auth/provider-auth-relay.ts";
 import { CLAUDE_PROXY_PATH, type ClaudeInferenceProxy } from "./auth/claude-inference-proxy.ts";
+import { OPENCODE_PROXY_PATH, type OpenCodeInferenceProxy } from "./auth/opencode-inference-proxy.ts";
 import type { TaskWorker } from "./queue/task-worker.ts";
 
 export interface ServerOptions {
@@ -39,6 +43,7 @@ export interface ServerOptions {
   queue: TaskQueue;
   worker?: TaskWorker;
   claudeProxy?: ClaudeInferenceProxy;
+  openCodeProxy?: OpenCodeInferenceProxy;
   tokenManager?: GitHubTokenManager;
   taskLimiter?: RateLimiter;
   webhookLimiter?: RateLimiter;
@@ -139,6 +144,10 @@ export function createServer(options: ServerOptions) {
         server.timeout(req, 0);
         return options.claudeProxy.forward(req, url);
       }
+      if (options.openCodeProxy && path.startsWith(`${OPENCODE_PROXY_PATH}/`)) {
+        server.timeout(req, 0);
+        return options.openCodeProxy.forward(req, url);
+      }
       const CORS_HEADERS = buildCorsHeaders(req.headers.get("origin"));
 
       // Handle CORS preflight
@@ -211,6 +220,18 @@ export function createServer(options: ServerOptions) {
           }
 
           const input = parsed.data;
+          if (resolveTaskProvider(input.model) === "opencode") {
+            if (input.model !== DEFAULT_OPENCODE_MODEL || !input.repo.installationId) {
+              return Response.json({ error: "OpenCode Go requires a supported model and a connected GitHub repository." }, { status: 400, headers: CORS_HEADERS });
+            }
+            if (!options.openCodeProxy) {
+              return Response.json({ error: "OpenCode Go is not configured on this server." }, { status: 503, headers: CORS_HEADERS });
+            }
+            const record = await repo.getAuthSessionRecord("opencode", session.sub);
+            if (record?.authMode !== "api_key" || !OpenCodeGoKeySchema.safeParse(record.authJson).success) {
+              return Response.json({ error: "Connect OpenCode Go in Settings before starting a task." }, { status: 400, headers: CORS_HEADERS });
+            }
+          }
           const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           const workingBranch = `agent/patch-${taskId}`;
 
@@ -680,7 +701,7 @@ export function createServer(options: ServerOptions) {
             return Response.json({ error: "User not found" }, { status: 404, headers: CORS_HEADERS });
           }
           const configuredProviders = (await repo.listAuthSessions(user.id)).filter(
-            ({ provider, authMode }) => provider !== "claude" || authMode === "api_key",
+            ({ provider, authMode }) => provider === "codex" || authMode === "api_key",
           );
           const userInstalls = await repo.listUserInstallations(user.id);
 
@@ -716,9 +737,21 @@ export function createServer(options: ServerOptions) {
           }
 
           const { provider, authMode, credential } = parsed.data;
+          if (provider === "opencode") {
+            if (!options.openCodeProxy) {
+              return Response.json({ error: "OpenCode Go is not configured on this server." }, { status: 503, headers: CORS_HEADERS });
+            }
+            const status = await options.openCodeProxy.validateKey(credential);
+            if (status !== "valid") {
+              const error = status === "no_plan" ? "This key needs an active OpenCode Go subscription."
+                : status === "unauthorized" ? "OpenCode rejected this API key."
+                  : "Cloud Worker could not verify the OpenCode Go key. Try again later.";
+              return Response.json({ error }, { status: status === "unavailable" ? 502 : 400, headers: CORS_HEADERS });
+            }
+          }
           await repo.saveAuthSession(provider, credential, session.sub, authMode);
           await repo.updateUser(session.sub, {
-            defaultModel: provider,
+            defaultModel: provider === "opencode" ? DEFAULT_OPENCODE_MODEL : provider,
             defaultAuthMode: authMode,
           });
 
@@ -846,20 +879,21 @@ export function createServer(options: ServerOptions) {
         // Check if auth session is configured
         const authCheckMatch = path.match(/^\/api\/auth\/session\/([^/]+)$/);
         if (authCheckMatch && method === "GET") {
-          const provider = authCheckMatch[1];
-          if (provider !== "codex" && provider !== "claude") {
+          const parsedProvider = ConnectedProviderSchema.safeParse(authCheckMatch[1]);
+          if (!parsedProvider.success) {
             return Response.json(
-              { error: "Provider must be either 'codex' or 'claude'" },
+              { error: "Unknown provider" },
               { status: 400, headers: CORS_HEADERS },
             );
           }
 
           if (!session) return unauthorized(CORS_HEADERS);
-          const dbRecord = await repo.getAuthSessionRecord(provider as AgentProvider, session.sub);
-          const hasDbSession = provider === "claude"
-            ? dbRecord?.authMode === "api_key" && ClaudeApiKeySchema.safeParse(dbRecord.authJson).success
-            : Boolean(dbRecord?.authJson.trim());
-          const authMode = provider === "claude" || dbRecord?.authMode === "api_key" ? "api_key" : "subscription";
+          const provider = parsedProvider.data;
+          const dbRecord = await repo.getAuthSessionRecord(provider, session.sub);
+          const hasDbSession = provider === "codex" ? Boolean(dbRecord?.authJson.trim()) :
+            dbRecord?.authMode === "api_key" &&
+              (provider === "claude" ? ClaudeApiKeySchema : OpenCodeGoKeySchema).safeParse(dbRecord.authJson).success;
+          const authMode = provider !== "codex" || dbRecord?.authMode === "api_key" ? "api_key" : "subscription";
 
           return Response.json(
             { provider, configured: hasDbSession, authMode },
@@ -1136,7 +1170,12 @@ export function createServer(options: ServerOptions) {
         // List models filtered by agent harness
         if (path === "/api/models" && method === "GET") {
           if (!session) return unauthorized(CORS_HEADERS);
-          const harness = url.searchParams.get("harness") as "codex" | "claude" | null;
+          const harnessParam = url.searchParams.get("harness");
+          const parsedHarness = ConnectedProviderSchema.safeParse(harnessParam);
+          if (harnessParam !== null && !parsedHarness.success) {
+            return Response.json({ error: "Unknown provider" }, { status: 400, headers: CORS_HEADERS });
+          }
+          const harness = parsedHarness.data;
           const authModeParam = url.searchParams.get("authMode");
 
           // Check if an API key is provided by the user for this harness

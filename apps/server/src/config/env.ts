@@ -52,6 +52,11 @@ export const EnvironmentSchema = z.object({
     (value) => URL.parse(value)?.protocol === "https:",
     "Claude proxy URL must use HTTPS",
   ).optional(),
+  OPENCODE_E2B_TEMPLATE: z.string().trim().min(1).optional(),
+  OPENCODE_PROXY_URL: z.string().url().refine(
+    (value) => URL.parse(value)?.protocol === "https:",
+    "OpenCode proxy URL must use HTTPS",
+  ).optional(),
   MAX_TASK_DURATION_MS: z.coerce.number().int().positive().default(900_000), // 15 minutes
   MAX_TOOL_ITERATIONS: z.coerce.number().int().positive().default(50),
 });

@@ -31,9 +31,52 @@ import { DirectTaskQueue } from "./queue/task-queue.ts";
 import { TaskWorker } from "./queue/task-worker.ts";
 import { createServer } from "./server.ts";
 import { createSessionToken } from "./security/session.ts";
+import { DEFAULT_OPENCODE_MODEL } from "@cloud-worker/shared";
+import { OpenCodeInferenceProxy } from "./auth/opencode-inference-proxy.ts";
 import { encryptCredential, decryptCredential } from "./security/crypto.ts";
 
 describe("Phase 6 Security & Hardening Controls", () => {
+  it("connects only the session owner's Go account and requires a linked repository for tasks", async () => {
+    const repo = new MemoryTaskRepository();
+    await repo.upsertUser({
+      id: "go-owner", githubId: 12, username: "setup-tester", email: "owner@example.test", avatarUrl: "",
+      defaultModel: "codex", defaultAuthMode: "subscription", onboardingCompleted: true,
+    });
+    const eventBus = new MemoryEventBus();
+    let enqueued = 0;
+    const queue = { enqueue: async () => { enqueued++; }, cancel: async () => false, close: async () => {} };
+    const openCodeProxy = new OpenCodeInferenceProxy(new URL("https://worker.example"), async (_url, options) =>
+      new Response(null, { status: new Headers(options.headers).get("authorization") === "Bearer oc_sk_owner" ? 200 : 403 }),
+    );
+    const server = createServer({ port: 0, repo, eventBus, queue, openCodeProxy, tokenManager: fakeSetupTokenManager() });
+    const headersFor = (sub: string, githubId: number) => ({
+      Authorization: `Bearer ${createSessionToken({ sub, username: "setup-tester", githubId, email: "owner@example.test", avatarUrl: "" })}`,
+      "Content-Type": "application/json",
+    });
+    const owner = headersFor("go-owner", 12);
+    const other = headersFor("go-other", 14);
+    const post = (path: string, headers: ReturnType<typeof headersFor>, body: unknown) =>
+      fetch(new URL(path, server.url), { method: "POST", headers, body: JSON.stringify(body) });
+    const credentials = { provider: "opencode", authMode: "api_key", credential: "oc_sk_owner", userId: "go-other" };
+    const task = { repo: { owner: "example", repo: "private", installationId: 322 }, model: DEFAULT_OPENCODE_MODEL, prompt: "Update the README" };
+    try {
+      expect((await post("/api/user/credentials", owner, { ...credentials, credential: "oc_sk_no_plan" })).status).toBe(400);
+      expect(await repo.getAuthSessionRecord("opencode", "go-owner")).toBeNull();
+      expect((await post("/api/user/credentials", owner, credentials)).status).toBe(200);
+      expect(await repo.getAuthSession("opencode", "go-owner")).toBe("oc_sk_owner");
+      expect(await repo.getAuthSessionRecord("opencode", "go-other")).toBeNull();
+
+      expect((await post("/api/tasks", other, task)).status).toBe(400);
+      expect((await post("/api/tasks", owner, { ...task, model: "opencode/big-pickle" })).status).toBe(400);
+      expect((await post("/api/tasks", owner, { ...task, repo: { ...task.repo, installationId: undefined } })).status).toBe(400);
+      expect((await post("/api/tasks", owner, task)).status).toBe(201);
+      expect(enqueued).toBe(1);
+    } finally {
+      server.stop();
+      await eventBus.close();
+    }
+  });
+
   it("enforces sliding window rate limits", () => {
     const limiter = new RateLimiter({ windowMs: 1000, maxRequests: 3 });
 

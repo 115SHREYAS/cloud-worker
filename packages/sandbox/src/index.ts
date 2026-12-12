@@ -4,3 +4,5 @@ export * from "./init-workspace";
 export * from "./agent-session";
 export * from "./codex-runner-setup";
 export * from "./claude-runner-setup";
+
+export * from "./opencode";
