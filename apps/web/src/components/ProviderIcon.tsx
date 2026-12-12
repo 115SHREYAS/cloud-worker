@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { Sparkles } from "lucide-react";
+import { Sparkles, Terminal } from "lucide-react";
 import type { Harness, ModelOption } from "@cloud-worker/shared";
 
 const providerIcons = {
@@ -17,6 +17,7 @@ export function ProviderIcon({
   size?: number;
 }) {
   if (provider === "antigravity") return <Sparkles size={size} aria-hidden="true" className="shrink-0" />;
+  if (provider === "opencode") return <Terminal size={size} aria-hidden="true" className="shrink-0" />;
   return (
     <Image
       src={providerIcons[provider]}

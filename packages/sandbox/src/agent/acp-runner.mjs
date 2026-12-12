@@ -17,7 +17,7 @@ function toolArgs(update, tool) {
 
 export async function runAcp({
   name, binary, args, env, sessionPath, prompt, continued, describeError, configureSession,
-  promptTimeoutMs = 600_000, sessionUpdateError,
+  promptTimeoutMs = 600_000, sessionUpdateError, inspectPrompt,
 }) {
   const cwd = process.cwd();
   const child = spawn(binary, args, { cwd, env, stdio: ["pipe", "pipe", "ignore"] });
@@ -129,20 +129,32 @@ export async function runAcp({
     const capabilities = await request("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "cloud-worker", title: "Cloud Worker", version: "0.1.0" } });
     if (capabilities?.protocolVersion !== 1) throw new Error(name + " ACP protocol version is unsupported.");
     const sessionConfig = { cwd, mcpServers: [] };
+    let session;
     if (continued) {
       try { activeSession = readFileSync(sessionPath, "utf8").trim(); } catch {}
       if (!activeSession) throw new Error(name + " could not resume the saved session.");
-      const method = capabilities.agentCapabilities?.sessionCapabilities?.resume ? "session/resume" : "session/load";
-      await request(method, { ...sessionConfig, sessionId: activeSession });
+      const agentCapabilities = capabilities.agentCapabilities;
+      const method = agentCapabilities?.sessionCapabilities?.resume ? "session/resume" :
+        agentCapabilities?.loadSession === true ? "session/load" : undefined;
+      if (!method) throw new Error(`${name} does not support restoring sessions. Start a new task.`);
+      session = await request(method, { ...sessionConfig, sessionId: activeSession });
     } else {
-      const session = await request("session/new", sessionConfig);
+      session = await request("session/new", sessionConfig);
       activeSession = session?.sessionId;
       if (typeof activeSession !== "string" || !activeSession) throw new Error(name + " did not return a session ID.");
       writeFileSync(sessionPath, activeSession, { mode: 0o600 });
     }
-    await configureSession?.(request, activeSession);
+    await configureSession?.(request, activeSession, session);
     prompting = true;
-    const result = await request("session/prompt", { sessionId: activeSession, prompt: [{ type: "text", text: prompt }] }, promptTimeoutMs);
+    let result;
+    let promptError;
+    try {
+      result = await request("session/prompt", { sessionId: activeSession, prompt: [{ type: "text", text: prompt }] }, promptTimeoutMs);
+    } catch (error) {
+      promptError = error;
+    }
+    if (inspectPrompt?.(child.pid)) return;
+    if (promptError) throw promptError;
     if (finalMessage.trim()) emit({ type: "agent_message", message: finalMessage.trim() });
     const usage = result?.usage;
     const isTokenCount = (value) => Number.isSafeInteger(value) && value >= 0;
