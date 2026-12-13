@@ -1,0 +1,114 @@
+# ![Cloud Worker — Cloud coding agents for GitHub](docs/cloud-worker.svg)
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#run-your-first-task">First task</a> &nbsp;·&nbsp;
+  <a href="#providers">Providers</a> &nbsp;·&nbsp;
+  <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
+  <a href="#development">Development</a>
+</p>
+
+**Cloud Worker** runs Codex, Claude Code, or OpenCode on your GitHub repository in an isolated E2B microVM. Watch the terminal, review the diff, and ask for changes on the same pull request.
+
+## How it works
+
+| You | Cloud Worker |
+| --- | --- |
+| **Start a task** · “Fix the retry logic when checkout times out.” | Clones your chosen branch into a Linux sandbox and streams the agent’s work to the dashboard. |
+| **Queue a follow-up** · “Add a test that checks the retry uses the original request ID.” | Runs the next prompt as soon as the current turn finishes, keeping the workspace and branch. |
+| **Review the result** · Inspect the diff and test output. | Opens a pull request when there are changes and pushes later commits to the same branch. |
+
+After a successful turn, the sandbox stays warm for up to **10 minutes**. Send another prompt to resume immediately, or select **Finish session** to release it. The entire session, including idle time, lasts at most **55 minutes**.
+
+## Quick start
+
+Install **Node.js 22.13+**, **pnpm 11.22.0**, and **Bun 1.2+**, then clone the repository and start both services.
+
+```sh
+git clone https://github.com/115SHREYAS/cloud-worker.git
+cd cloud-worker
+pnpm install
+pnpm dev
+```
+
+Open the [dashboard](http://localhost:3000) and check the [API health endpoint](http://localhost:3001/health). A healthy server returns `"status": "ok"`.
+
+You can explore the landing page and check the API without a `.env` file or Docker. Development defaults to in-memory storage, so restarting the server clears tasks and provider connections.
+
+## Run your first task
+
+Create a `.env` file at the repository root. Use [the environment example](.env.example) as a reference and add only the settings you need. Restart `pnpm dev` after changing them.
+
+| Integration | Environment variables | Local setup |
+| --- | --- | --- |
+| Dashboard | `APP_URL` | Set to `http://localhost:3000`. |
+| GitHub sign-in | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Set the OAuth callback URL to `http://localhost:3000/api/auth/callback/github`. |
+| GitHub App | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` | Set the setup URL to `http://localhost:3000/api/github/setup`. Grant read and write access to **Contents** and **Pull requests**. |
+| Sandbox | `E2B_API_KEY` | Use your E2B key to provision the task’s microVM. |
+
+1. Sign in with GitHub and install the app on your personal account. Select a repository you own.
+2. Connect a [provider](#providers) during onboarding or under **Settings → Provider**.
+3. Choose a repository, base branch, and model. Describe the change and how the agent should test it.
+4. Review the streamed output and diff. Send a follow-up or open the pull request on GitHub.
+
+> [!TIP]
+> Start with a test repository. A task that makes changes can push a branch and open a pull request automatically.
+
+## Providers
+
+| Agent | Sign in | API key |
+| --- | --- | --- |
+| **Codex** | Approve a device code with ChatGPT. | OpenAI API key |
+| **Claude Code** | Sign in inside the sandbox and start the task within 10 minutes. The login covers that task and its follow-ups. | Claude Console API key |
+| **OpenCode** | Approve a device code and choose an OpenCode Go workspace. | OpenCode workspace API key |
+
+<details>
+<summary><strong>Optional native OpenCode Go runtime</strong></summary>
+
+OpenCode tasks require a connected GitHub repository. For the native OpenCode Go runtime, build the 1 GiB E2B template with `E2B_API_KEY` set.
+
+```sh
+bun packages/sandbox/src/build-opencode-template.ts
+```
+
+Save the printed `OPENCODE_E2B_TEMPLATE` value in `.env`. Set `OPENCODE_PROXY_URL` to the HTTPS address the sandbox can use to reach the control plane if `APP_URL` is local.
+
+</details>
+
+## Architecture
+
+The Bun server manages authentication, scheduling, and GitHub access. The agent edits files and runs commands inside the microVM. The dashboard receives live updates over Server-Sent Events (SSE).
+
+| Workspace | Responsibility |
+| --- | --- |
+| [`apps/web`](apps/web) | Next.js dashboard, task history, live terminal, and diff viewer |
+| [`apps/server`](apps/server) | Bun HTTP API, task queue, event streaming, and GitHub integration |
+| [`packages/sandbox`](packages/sandbox) | E2B lifecycle, repository setup, and in-VM agent runners |
+| [`packages/shared`](packages/shared) | TypeScript types and Zod schemas for tasks, events, and providers |
+
+<details>
+<summary><strong>Enable PostgreSQL and Redis locally</strong></summary>
+
+PostgreSQL persists task history and provider connections. Redis powers BullMQ and event delivery. Start both with Docker Compose.
+
+```sh
+pnpm docker:up
+```
+
+Add `DATABASE_URL` and `REDIS_URL` from [the environment example](.env.example) to your root `.env`. PostgreSQL also requires a stable `ENCRYPTION_KEY` of at least 32 characters. Generate one with `openssl rand -hex 32` and save it before restarting the server.
+
+Run `pnpm docker:down` to stop the services. Docker keeps the data in named volumes.
+
+</details>
+
+## Development
+
+Run these commands from the repository root.
+
+| Command | Purpose |
+| --- | --- |
+| `pnpm dev:web` / `pnpm dev:server` | Start just the dashboard or API |
+| `pnpm typecheck` | Check all four workspaces |
+| `bun test ./packages/shared/src` | Test domain contracts and agent event parsing |
+| `bun apps/server/src/test-server.ts` | Exercise the API, event stream, and follow-up routes |
+| `pnpm --filter web build` | Build the dashboard for production |

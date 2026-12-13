@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="280" viewBox="0 0 1120 280" role="img" aria-labelledby="title desc">
+  <title id="title">Cloud Worker</title>
+  <desc id="desc">Coding agents for GitHub. A terminal sits on a stack of three illuminated virtual machine layers.</desc>
+  <defs>
+    <radialGradient id="light" cx="76%" cy="48%" r="46%">
+      <stop stop-color="#1d325b"/>
+      <stop offset="1" stop-color="#08090d"/>
+    </radialGradient>
+    <linearGradient id="surface" x2="1" y2="1">
+      <stop stop-color="#5474ac"/>
+      <stop offset=".55" stop-color="#273e65"/>
+      <stop offset="1" stop-color="#15233d"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#1b2d4e"/>
+      <stop offset=".49" stop-color="#506b98"/>
+      <stop offset=".51" stop-color="#203152"/>
+      <stop offset="1" stop-color="#101a2b"/>
+    </linearGradient>
+    <pattern id="grid" width="84" height="42" patternUnits="userSpaceOnUse">
+      <path d="M0 21 42 0l42 21-42 21Z" fill="none" stroke="#91b6ff" stroke-opacity=".1"/>
+    </pattern>
+    <linearGradient id="fade">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".42" stop-color="white"/>
+    </linearGradient>
+    <mask id="right"><rect x="480" width="640" height="280" fill="url(#fade)"/></mask>
+    <clipPath id="frame"><rect width="1120" height="280" rx="20"/></clipPath>
+    <g id="layer" stroke-linejoin="round">
+      <path d="M-126 0v12l126 63 126-63V0" fill="url(#edge)" stroke="#789bd3"/>
+      <path d="M-126 0 0-63 126 0 0 63Z" fill="url(#surface)" stroke="#bed8ff" stroke-width="1.6"/>
+      <path d="m-107 15 6 3m5 2.5 6 3m5 2.5 6 3" stroke="#ceffed" stroke-width="3"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1120" height="280" fill="url(#light)"/>
+    <rect x="480" width="640" height="280" fill="url(#grid)" mask="url(#right)"/>
+    <g fill="none" stroke="#7b9ed9" stroke-width="1.6">
+      <path d="m588 210 84-42 42 21 126-63 126 63 168-84M630 63l210 105 168-84 42 21 84-42"/>
+      <path d="m672 273 168-84 210 105M756 0l84 42 84-42" stroke-dasharray="4 6"/>
+      <g fill="#adc5f4" stroke="#294674" stroke-width="4">
+        <circle cx="588" cy="210" r="6"/><circle cx="630" cy="63" r="6"/>
+        <circle cx="1050" cy="105" r="6"/><circle cx="966" cy="189" r="6"/>
+      </g>
+    </g>
+    <use href="#layer" x="840" y="174" opacity=".65"/>
+    <use href="#layer" x="840" y="132" opacity=".85"/>
+    <use href="#layer" x="840" y="90"/>
+    <path d="m800 84 36 5-10 18m19-8 31-15.5" fill="none" stroke="#eef5ff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <g transform="translate(58 76) scale(3)" fill="#adc5f4">
+      <path d="M7 12 16 7l9 5-9 5zM7 16l9 5 9-5v4l-9 5-9-5z"/>
+    </g>
+    <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+      <text x="152" y="145" font-size="62" font-weight="700" letter-spacing="-2" fill="#f4f6fc">Cloud Worker</text>
+      <text x="80" y="193" font-size="27" fill="#adc5f4">Cloud coding agents for GitHub</text>
+    </g>
+  </g>
+</svg>
