@@ -38,6 +38,24 @@ describe("OpenCode Go inference proxy", () => {
     expect(calls.every(({ headers }) => headers.get("user-agent") === "Cloud-Worker/1.0")).toBe(true);
   });
 
+  it("uses the selected Go model and workspace with subscription credentials", async () => {
+    const proxy = new OpenCodeInferenceProxy(new URL("https://worker.example"), async (_, init) => {
+      const headers = new Headers(init.headers);
+      expect(headers.get("authorization")).toBe("Bearer refreshed");
+      expect(headers.get("x-org-id")).toBe("workspace");
+      return Response.json({});
+    });
+    const refresh = async () => ({ access: "refreshed", orgId: "workspace" });
+    await proxy.withTurn(refresh, "task_2", 10_000, new AbortController().signal, async ({ baseUrl, token }) => {
+      const url = new URL(baseUrl + "/chat/completions");
+      const send = (model: string) => proxy.forward(new Request(url.href, {
+        method: "POST", headers: { Authorization: "Bearer " + token }, body: JSON.stringify({ model }),
+      }), url);
+      expect((await send(OPENCODE_GO_MODEL)).status).toBe(400);
+      expect((await send("glm-5.3")).status).toBe(200);
+    }, "glm-5.3");
+  });
+
   it("uses the Go usage endpoint to distinguish invalid keys and missing subscriptions", async () => {
     let status = 200;
     const proxy = new OpenCodeInferenceProxy(new URL("https://worker.example"), async (url, options) => {

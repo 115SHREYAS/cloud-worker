@@ -2,10 +2,13 @@ import { canWriteRepository } from "../github/token-manager.ts";
 import type { TaskRepository, TaskRecord } from "../db/repository.ts";
 import type { EventBus } from "../events/event-bus.ts";
 import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName } from "@cloud-worker/shared";
-import { ClaudeApiKeySchema, DEFAULT_OPENCODE_MODEL, OpenCodeGoKeySchema, resolveClaudeModel, resolveTaskProvider } from "@cloud-worker/shared";
-import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, prepareOpenCode, type AgentAuthentication, type AgentProvider } from "@cloud-worker/sandbox";
+import { ClaudeApiKeySchema, ClaudeCodeModelSchema, OpenCodeGoKeySchema, OpenCodeModelSchema, resolveTaskProvider, resolveClaudeModel, type ConnectedProvider } from "@cloud-worker/shared";
+import { claudeTerminals } from "../auth/claude-terminal.ts";
+import { openCodeAccess, type OpenCodeAccess } from "../auth/opencode-session.ts";
+import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, prepareOpenCode, type AgentAuthentication } from "@cloud-worker/sandbox";
+import { ClaudeInferenceProxy } from "../auth/claude-inference-proxy.ts";
 import type { OpenCodeInferenceProxy } from "../auth/opencode-inference-proxy.ts";
-import type { ClaudeInferenceProxy } from "../auth/claude-inference-proxy.ts";
+import { withSandboxRelay } from "../auth/sandbox-relay.ts";
 import {
   createPullRequest,
   formatPullRequestBody,
@@ -15,8 +18,9 @@ import {
 
 type TaskCredentials =
   | { provider: "codex"; authJson?: string; apiKey?: string }
-  | { provider: "claude"; apiKey: string }
-  | { provider: "opencode"; apiKey: string };
+  | { provider: "claude"; nativeLogin: true }
+  | { provider: "opencode"; subscription: () => Promise<OpenCodeAccess> }
+  | { provider: "claude" | "opencode"; apiKey: string };
 
 function estimateTokenUsage(stdout: string, stderr: string, prompt: string): TokenUsage {
   const combined = `${stdout}\n${stderr}`;
@@ -464,7 +468,7 @@ export class TaskWorker {
     this.pendingPrompts.set(taskId, []);
 
     let isTimedOut = false;
-    const timeoutHandle = setTimeout(() => {
+    const onTimeout = () => {
       isTimedOut = true;
       controller.abort("Task execution timed out (exceeded maximum 1-hour session limit)");
       const activeSb = this.activeSandboxes.get(taskId);
@@ -475,7 +479,8 @@ export class TaskWorker {
             console.warn(`[task-worker] Failed to destroy sandbox on timeout for task ${taskId}:`, err),
           );
       }
-    }, this.maxSessionDurationMs);
+    };
+    let timeoutHandle = setTimeout(onTimeout, this.maxSessionDurationMs);
 
     let sandbox: SandboxManager | undefined;
 
@@ -485,16 +490,17 @@ export class TaskWorker {
 
       // 2. Determine agent provider and credentials
       const provider = resolveTaskProvider(task.model);
-      if (provider === "opencode" && (task.model !== DEFAULT_OPENCODE_MODEL || !task.repo.installationId)) {
-        throw new Error("OpenCode Go requires a supported model and a connected GitHub repository.");
-      }
-      const credentials = await this.resolveCredentials(provider, task.userId);
+      const openCode = provider === "opencode" ? OpenCodeModelSchema.parse(task.model) : undefined;
+      const native = ClaudeCodeModelSchema.safeParse(task.model).data;
+      const credentials: TaskCredentials | null = native
+        ? { provider: "claude", nativeLogin: true }
+        : await this.resolveCredentials(provider, task.userId);
       if (!credentials) {
-        const errorMsg = provider === "claude"
-          ? "Claude requires a Claude Console API key. Add it in Settings."
-          : provider === "opencode"
-            ? "Connect your OpenCode Go account in Settings."
-            : "Please connect your ChatGPT account or add an OpenAI API key in Settings.";
+        const errorMsg = {
+          claude: "Claude requires a Claude Console API key. Add it in Settings.",
+          opencode: "Sign in to OpenCode Go or add an OpenCode Console API key in Settings → Provider.",
+          codex: "Please connect your ChatGPT account or add an OpenAI API key in Settings.",
+        }[provider];
         await this.repo.updateTask(taskId, {
           status: "failed",
           error: errorMsg,
@@ -509,22 +515,36 @@ export class TaskWorker {
         });
         return;
       }
-      const authentication = credentials.provider === "claude"
-        ? { ...credentials, proxy: this.requireClaudeProxy() }
-        : credentials.provider === "opencode"
-          ? { ...credentials, ...this.requireOpenCode() }
-          : credentials;
+      if ("subscription" in credentials && !openCode?.go) {
+        throw new Error("Choose a Go model to use your OpenCode subscription.");
+      }
+      if (openCode && !task.repo.installationId) {
+        throw new Error("OpenCode requires a connected GitHub repository.");
+      }
+      const goRuntime = openCode?.go ? this.openCode : undefined;
+      const proxy = this.claudeProxy ?? new ClaudeInferenceProxy(new URL("https://worker.invalid"));
 
       // 3. Provision isolated microVM
       const e2bApiKey = this.e2bApiKey || process.env.E2B_API_KEY;
-      const taskSandbox = await SandboxManager.create({
-        apiKey: e2bApiKey,
-        template: authentication.provider === "opencode" ? authentication.template :
-          provider === "claude" ? CLAUDE_SANDBOX_TEMPLATE : undefined,
-        allowPublicTraffic: provider === "claude" ? false : undefined,
-        timeoutMs: provider === "opencode" ? this.maxSessionDurationMs : this.maxTaskDurationMs,
-      });
-      sandbox = taskSandbox;
+      if (native) {
+        const reservation = task.userId && claudeTerminals.claim(task.userId);
+        if (!reservation) throw new Error("This Claude Code sandbox expired or is already in use. Sign in again in Settings → Provider.");
+        sandbox = reservation.vm;
+        const remaining = this.maxSessionDurationMs - (Date.now() - reservation.startedAt);
+        if (remaining <= 60_000) throw new Error("Claude Code sandbox expired. Sign in again.");
+        this.sessionStartTimes.set(taskId, reservation.startedAt);
+        clearTimeout(timeoutHandle);
+        timeoutHandle = setTimeout(onTimeout, remaining);
+        await sandbox.setTimeout(remaining);
+      } else {
+        sandbox = await SandboxManager.create({
+          apiKey: e2bApiKey,
+          template: goRuntime?.template ?? (provider !== "codex" ? CLAUDE_SANDBOX_TEMPLATE : undefined),
+          allowPublicTraffic: provider !== "codex" ? false : undefined,
+          timeoutMs: openCode ? this.maxSessionDurationMs : this.maxTaskDurationMs,
+        });
+      }
+      const taskSandbox = sandbox;
 
       this.activeSandboxes.set(taskId, sandbox);
       await this.repo.updateTask(taskId, { sandboxId: sandbox.sandboxId });
@@ -553,11 +573,11 @@ export class TaskWorker {
 
       // Clone target repository or initialize clean git workspace
       await this.setupRepository(sandbox, task);
-      if (authentication.provider === "opencode") {
+      if (openCode) {
         const { owner, repo } = task.repo;
         const resetRemote = await sandbox.exec(`git remote set-url origin "https://github.com/${owner}/${repo}.git"`);
         if (resetRemote.exitCode !== 0) throw new Error("Could not prepare the repository remote for OpenCode.");
-        await prepareOpenCode(sandbox, authentication.proxy.baseUrl);
+        if (goRuntime) await prepareOpenCode(sandbox, goRuntime.proxy.baseUrl, openCode.model);
       }
 
       // 5. Switch to working branch
@@ -634,7 +654,7 @@ export class TaskWorker {
 
         const runAgent = (agentAuth: AgentAuthentication) => AgentSession.create(taskSandbox, {
           ...agentAuth,
-          model: provider === "claude" ? resolveClaudeModel(task.model) : task.model,
+          model: native?.slice("claude-code/".length) ?? openCode?.model ?? (provider === "claude" ? resolveClaudeModel(task.model) : task.model),
           reasoningEffort: task.reasoningEffort,
           workingBranch: task.workingBranch,
           baseBranch: task.repo.branch,
@@ -666,15 +686,22 @@ export class TaskWorker {
           },
         }).run(currentPrompt, { isContinue: turn > 1 });
 
-        const result = authentication.provider === "claude"
-          ? await authentication.proxy.withTurn(authentication.apiKey, remainingSessionMs, controller.signal, (connection) =>
-              runAgent({ provider: "claude", claudeProxy: connection }),
-            )
-          : authentication.provider === "opencode"
-            ? await authentication.proxy.withTurn(authentication.apiKey, taskId, remainingSessionMs, controller.signal,
-                (connection) => runAgent({ provider: "opencode", openCodeProxy: connection }),
-              )
-            : await runAgent(authentication);
+        const runTurn = async () => {
+          if (credentials.provider === "codex" || "nativeLogin" in credentials) return runAgent(credentials);
+          const credential = "apiKey" in credentials ? credentials.apiKey : credentials.subscription;
+          if (goRuntime && openCode) {
+            return goRuntime.proxy.withTurn(credential, taskId, remainingSessionMs, controller.signal,
+              (connection) => runAgent({ provider: "opencode", openCodeProxy: connection }), openCode.model);
+          }
+          return proxy.withTurn(credential, remainingSessionMs, controller.signal,
+            (connection) => this.claudeProxy
+              ? runAgent({ provider: "claude", claudeProxy: connection })
+              : withSandboxRelay(taskSandbox, proxy, connection, remainingSessionMs,
+                  (local) => runAgent({ provider: "claude", claudeProxy: local })),
+            openCode && { ...openCode, sessionId: taskId },
+          );
+        };
+        const result = await runTurn();
         await stdoutParser.end().catch(() => {});
         if (result.finalMessage) {
           lastFinalMessage = result.finalMessage;
@@ -1087,22 +1114,8 @@ export class TaskWorker {
   }
 
 
-  private requireOpenCode() {
-    if (!this.openCode) {
-      throw new Error("OpenCode Go requires a larger E2B template and an HTTPS control-plane URL.");
-    }
-    return this.openCode;
-  }
-
-  private requireClaudeProxy(): ClaudeInferenceProxy {
-    if (!this.claudeProxy) {
-      throw new Error("Claude requires an HTTPS control-plane URL reachable from E2B. Configure CLAUDE_PROXY_URL or an HTTPS APP_URL.");
-    }
-    return this.claudeProxy;
-  }
-
   private async resolveCredentials(
-    provider: AgentProvider,
+    provider: ConnectedProvider,
     userId?: string,
   ): Promise<TaskCredentials | null> {
     // Only the task owner's own connected credentials may run a task. There is
@@ -1118,12 +1131,12 @@ export class TaskWorker {
       return null;
     }
 
-    if (provider === "claude") {
-      const apiKey = ClaudeApiKeySchema.safeParse(userRecord.authJson);
-      return userRecord.authMode === "api_key" && apiKey.success ? { provider, apiKey: apiKey.data } : null;
+    if (provider === "opencode" && userRecord.authMode === "subscription") {
+      await openCodeAccess(this.repo, userId);
+      return { provider, subscription: () => openCodeAccess(this.repo, userId) };
     }
-    if (provider === "opencode") {
-      const apiKey = OpenCodeGoKeySchema.safeParse(userRecord.authJson);
+    if (provider !== "codex") {
+      const apiKey = (provider === "claude" ? ClaudeApiKeySchema : OpenCodeGoKeySchema).safeParse(userRecord.authJson);
       return userRecord.authMode === "api_key" && apiKey.success ? { provider, apiKey: apiKey.data } : null;
     }
     if (userRecord.authMode === "api_key") {

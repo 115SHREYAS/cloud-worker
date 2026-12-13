@@ -164,11 +164,18 @@ describe("User Authentication & Onboarding Controls", () => {
     }
   });
 
-  it("requires a Claude Console key for hosted Claude tasks and retires legacy login routes", async () => {
+  it("keeps Claude Console keys separate from interactive sandbox authentication", async () => {
     const repo = new MemoryTaskRepository();
     const eventBus = new MemoryEventBus();
     const worker = new TaskWorker(repo, eventBus);
-    const server = createServer({ port: 0, repo, eventBus, queue: new DirectTaskQueue(worker) });
+    const server = createServer({
+      port: 0, repo, eventBus, queue: new DirectTaskQueue(worker),
+      fetchProviderModels: async (url, init) => {
+        expect(url).toStartWith("https://api.anthropic.com/v1/models");
+        expect(new Headers(init.headers).get("x-api-key")).toBe("sk-ant-api03-test-key");
+        return Response.json({ data: [{ id: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5" }] });
+      },
+    });
     const identity = {
       sub: "usr_claude", githubId: 321, username: "claude-user",
       email: "claude@example.com", avatarUrl: "https://example.com/claude",
@@ -187,7 +194,7 @@ describe("User Authentication & Onboarding Controls", () => {
       await repo.saveAuthSession("claude", "legacy-credential", identity.sub, "subscription");
       expect(await status()).toMatchObject({ configured: false, authMode: "api_key" });
 
-      expect((await post("/api/auth/provider/start-login", { provider: "claude" })).status).toBe(400);
+      expect((await post("/api/auth/provider/terminal", { flowId: crypto.randomUUID(), ciphertext: "plaintext" })).status).toBe(400);
       expect((await post("/api/auth/session", { provider: "claude", authJson: "legacy-credential" })).status).toBe(400);
       for (const authMode of ["subscription", "api_key"]) {
         expect((await post("/api/user/credentials", {
@@ -210,8 +217,80 @@ describe("User Authentication & Onboarding Controls", () => {
       })).status).toBe(200);
       expect(await status()).toMatchObject({ configured: true, authMode: "api_key" });
       expect(await repo.getAuthSession("claude", identity.sub)).toBe("sk-ant-api03-test-key");
+      const models = await fetch(`${baseUrl}/api/models?harness=claude`, { headers });
+      expect(await models.json()).toMatchObject({ models: [{ provider: "claude", id: "claude-sonnet-5-5" }] });
     } finally {
       server.stop();
+    }
+  });
+
+  it("verifies OpenCode keys before replacement and loads only the owner's coding models", async () => {
+    const repo = new MemoryTaskRepository();
+    const eventBus = new MemoryEventBus();
+    const worker = new TaskWorker(repo, eventBus);
+    const key = "oc_sk_test_example";
+    const model = (id: string) => ({ id, name: id, type: "chat", capabilities: { tools: { supported: true } } });
+    const server = createServer({
+      port: 0, repo, eventBus, queue: new DirectTaskQueue(worker),
+      fetchProviderModels: async (url, init) => {
+        expect(url).toBe("https://opencode.ai/console/api/v1/models");
+        expect(init.redirect).toBe("error");
+        if (new Headers(init.headers).get("authorization") !== `Bearer ${key}`) {
+          return new Response("private diagnostic", { status: 401 });
+        }
+        return Response.json({
+          opencode: { models: {
+            paid: model("claude-sonnet-5-5"), free: model("example-free"),
+            unsupported: { ...model("embed"), type: "embedding" },
+            noTools: { ...model("chat"), capabilities: {} },
+          } },
+          "opencode-go": { models: { go: model("glm-5.3") } },
+        });
+      },
+    });
+    const headersFor = (sub: string) => ({
+      Authorization: `Bearer ${createSessionToken({
+        sub, githubId: 245, username: sub, email: "user@example.com", avatarUrl: "https://example.com/avatar",
+      })}`,
+      "Content-Type": "application/json",
+    });
+    const headers = headersFor("usr_open");
+    const get = async (path: string, userHeaders = headers) =>
+      (await fetch(new URL(path, server.url), { headers: userHeaders })).json();
+    const save = (credential: string) => fetch(new URL("/api/user/credentials", server.url), {
+      method: "POST", headers, body: JSON.stringify({ provider: "opencode", authMode: "api_key", credential }),
+    });
+    try {
+      await get("/api/auth/me");
+      expect((await save(key)).status).toBe(200);
+      const rejected = await save("oc_sk_rejected");
+      expect(rejected.status).toBe(400);
+      expect(await rejected.text()).not.toContain("private diagnostic");
+      expect(await repo.getAuthSession("opencode", "usr_open")).toBe(key);
+      expect(await get("/api/auth/session/opencode")).toMatchObject({
+        configured: true, authMode: "api_key",
+      });
+      expect(await get("/api/user/settings")).toMatchObject({
+        user: { defaultModel: "opencode" }, configuredProviders: [{ provider: "opencode" }],
+      });
+      const models = await get("/api/models?harness=opencode");
+      expect(models).toMatchObject({ models: [
+        { id: "opencode-go/glm-5.3", badge: "Go" },
+        { id: "opencode/claude-sonnet-5-5", badge: "Pay as you go" },
+      ] });
+      expect(JSON.stringify(models)).not.toContain(key);
+      expect(await get("/api/models?harness=opencode&authMode=api_key", headersFor("usr_other"))).toEqual({ models: [] });
+      await repo.saveAuthSession("claude", "sk-ant-api03-example", "usr_other", "api_key");
+      await repo.createTask("other-task", {
+        repo: { owner: "owner", repo: "repo", branch: "main" },
+        prompt: "Check routing", model: "opencode/claude-sonnet-5-5",
+      }, "patch-open", "usr_other");
+      await worker.processTask("other-task");
+      expect(await repo.getTask("other-task")).toMatchObject({
+        status: "failed", error: expect.stringContaining("OpenCode Console API key"),
+      });
+    } finally {
+      server.stop(true);
     }
   });
 

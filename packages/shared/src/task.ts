@@ -48,6 +48,21 @@ export interface ModelOption {
 
 export const DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5";
 
+export const ClaudeCodeModelSchema = z.enum(["claude-code/sonnet", "claude-code/opus", "claude-code/haiku"]);
+export const CLAUDE_CODE_MODELS: ModelOption[] = ClaudeCodeModelSchema.options.map((id) => {
+  const alias = id.slice("claude-code/".length);
+  const name = "Claude " + alias.charAt(0).toUpperCase() + alias.slice(1);
+  return { id, name, provider: "claude", description: name, badge: "Subscription", supportsReasoning: false };
+});
+
+// Keep the billing route in the persisted task ID, even for models also
+// offered directly by Anthropic or OpenAI.
+export const OpenCodeModelSchema = z.string().regex(/^opencode(-go)?\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/)
+  .transform((id) => ({
+    go: id.startsWith("opencode-go/"),
+    model: id.slice(id.indexOf("/") + 1),
+  }));
+
 export const AVAILABLE_MODELS: ModelOption[] = [
   // OpenAI Codex models
   {
@@ -192,7 +207,7 @@ export const AVAILABLE_MODELS: ModelOption[] = [
 
 export function resolveTaskProvider(model: string): ConnectedProvider {
   const id = model.toLowerCase();
-  if (id.startsWith("opencode-go/") || id.startsWith("opencode/")) return "opencode";
+  if (id.startsWith("opencode")) return "opencode";
   return id.includes("claude") || id.includes("anthropic") ? "claude" : "codex";
 }
 
@@ -232,7 +247,13 @@ export function getAvailableModels(
 export const CreateTaskInputSchema = z.object({
   repo: RepoRefSchema,
   prompt: z.string().min(5, "Prompt must be at least 5 characters long"),
-  model: z.string().default("codex"),
+  model: z.string().default("codex").refine(
+    (model) => resolveTaskProvider(model) !== "opencode" || OpenCodeModelSchema.safeParse(model).success,
+    "Select an OpenCode model from your workspace.",
+  ).refine(
+    (model) => !model.startsWith("claude-code/") || ClaudeCodeModelSchema.safeParse(model).success,
+    "Choose a Claude Code model.",
+  ),
   reasoningEffort: ReasoningEffortSchema.optional(),
 });
 

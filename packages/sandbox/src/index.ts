@@ -6,3 +6,4 @@ export * from "./codex-runner-setup";
 export * from "./claude-runner-setup";
 
 export * from "./opencode";
+export * from "./claude-login";

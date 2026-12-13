@@ -2,16 +2,20 @@ import { z } from "zod";
 import {
   CreateTaskInputSchema,
   ClaudeApiKeySchema,
-  ConnectedProviderSchema,
-  DEFAULT_OPENCODE_MODEL,
-  OpenCodeGoKeySchema,
   resolveTaskProvider,
+  OpenCodeGoKeySchema,
+  ConnectedProviderSchema,
+  ProviderAuthFlowSchema,
+  TerminalInputSchema,
+  CLAUDE_CODE_MODELS,
+  ClaudeCodeModelSchema,
   SaveCredentialsInputSchema,
   UpdateOnboardingInputSchema,
   AVAILABLE_MODELS,
   type StreamEvent,
   type GitHubInstallation,
 } from "@cloud-worker/shared";
+import { providerModels, type FetchProviderModels } from "./auth/provider-models.ts";
 import type { TaskRepository } from "./db/repository.ts";
 import type { EventBus } from "./events/event-bus.ts";
 import { dedupeReplayOverlap } from "./events/replay.ts";
@@ -32,6 +36,8 @@ import {
 } from "./security/session.ts";
 import { randomBytes } from "crypto";
 import { providerAuthRelay } from "./auth/provider-auth-relay.ts";
+import { claudeTerminals } from "./auth/claude-terminal.ts";
+import { openCodeAccess, parseOpenCodeSession } from "./auth/opencode-session.ts";
 import { CLAUDE_PROXY_PATH, type ClaudeInferenceProxy } from "./auth/claude-inference-proxy.ts";
 import { OPENCODE_PROXY_PATH, type OpenCodeInferenceProxy } from "./auth/opencode-inference-proxy.ts";
 import type { TaskWorker } from "./queue/task-worker.ts";
@@ -44,6 +50,7 @@ export interface ServerOptions {
   worker?: TaskWorker;
   claudeProxy?: ClaudeInferenceProxy;
   openCodeProxy?: OpenCodeInferenceProxy;
+  fetchProviderModels?: FetchProviderModels;
   tokenManager?: GitHubTokenManager;
   taskLimiter?: RateLimiter;
   webhookLimiter?: RateLimiter;
@@ -131,6 +138,21 @@ export function createServer(options: ServerOptions) {
       if (error instanceof Error && "status" in error && error.status === 404) return [];
       throw error;
     }
+  }
+
+  async function openCodeModelsForUser(userId: string) {
+    const record = await repo.getAuthSessionRecord("opencode", userId);
+    if (record?.authMode === "subscription") {
+      const auth = await openCodeAccess(repo, userId, options.fetchProviderModels).catch(() => null);
+      if (!auth) return { error: "Sign in to OpenCode Go again.", status: 400 };
+      const result = await providerModels("opencode", auth.access, options.fetchProviderModels, auth.orgId);
+      if ("error" in result) return result;
+      return { models: result.models.filter((model) => model.id.startsWith("opencode-go/"))
+        .map((model) => ({ ...model, requiresApiKey: false })) };
+    }
+    const key = OpenCodeGoKeySchema.safeParse(record?.authJson);
+    if (record?.authMode !== "api_key" || !key.success) return { models: [] };
+    return providerModels("opencode", key.data, options.fetchProviderModels);
   }
 
   const loginLimiter = new RateLimiter({ windowMs: 15 * 60_000, maxRequests: 5 });
@@ -221,16 +243,18 @@ export function createServer(options: ServerOptions) {
 
           const input = parsed.data;
           if (resolveTaskProvider(input.model) === "opencode") {
-            if (input.model !== DEFAULT_OPENCODE_MODEL || !input.repo.installationId) {
-              return Response.json({ error: "OpenCode Go requires a supported model and a connected GitHub repository." }, { status: 400, headers: CORS_HEADERS });
+            if (!input.repo.installationId) {
+              return Response.json({ error: "OpenCode requires a connected GitHub repository." }, { status: 400, headers: CORS_HEADERS });
             }
-            if (!options.openCodeProxy) {
-              return Response.json({ error: "OpenCode Go is not configured on this server." }, { status: 503, headers: CORS_HEADERS });
+            const catalog = await openCodeModelsForUser(session.sub);
+            if ("error" in catalog) return Response.json({ error: catalog.error }, { status: catalog.status, headers: CORS_HEADERS });
+            if (!catalog.models.some((model) => model.id === input.model)) {
+              return Response.json({ error: "Choose a model from your connected OpenCode workspace." }, { status: 400, headers: CORS_HEADERS });
             }
-            const record = await repo.getAuthSessionRecord("opencode", session.sub);
-            if (record?.authMode !== "api_key" || !OpenCodeGoKeySchema.safeParse(record.authJson).success) {
-              return Response.json({ error: "Connect OpenCode Go in Settings before starting a task." }, { status: 400, headers: CORS_HEADERS });
-            }
+          }
+          if (ClaudeCodeModelSchema.safeParse(input.model).success && !claudeTerminals.has(session.sub)) {
+            return Response.json({ error: "Sign in to Claude Code in Settings → Provider to start a new sandbox." },
+              { status: 409, headers: CORS_HEADERS });
           }
           const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           const workingBranch = `agent/patch-${taskId}`;
@@ -680,6 +704,10 @@ export function createServer(options: ServerOptions) {
 
         // Logout
         if (path === "/api/auth/logout" && method === "POST") {
+          if (session) {
+            providerAuthRelay.cancelForUser(session.sub);
+            claudeTerminals.release(session.sub);
+          }
           return Response.json(
             { ok: true },
             {
@@ -700,9 +728,13 @@ export function createServer(options: ServerOptions) {
           if (!user) {
             return Response.json({ error: "User not found" }, { status: 404, headers: CORS_HEADERS });
           }
+          const connectedAt = claudeTerminals.connectedAt(user.id);
           const configuredProviders = (await repo.listAuthSessions(user.id)).filter(
-            ({ provider, authMode }) => provider === "codex" || authMode === "api_key",
+            ({ provider, authMode }) => provider !== "claude" || (authMode === "api_key" && !connectedAt),
           );
+          if (connectedAt) {
+            configuredProviders.push({ provider: "claude", authMode: "subscription", updatedAt: connectedAt });
+          }
           const userInstalls = await repo.listUserInstallations(user.id);
 
           return Response.json(
@@ -731,27 +763,35 @@ export function createServer(options: ServerOptions) {
           const parsed = SaveCredentialsInputSchema.safeParse(body);
           if (!parsed.success) {
             return Response.json(
-              { error: "Validation failed", details: parsed.error.format() },
+              { error: parsed.error.issues[0]?.message ?? "Validation failed", details: parsed.error.format() },
               { status: 400, headers: CORS_HEADERS },
             );
           }
 
           const { provider, authMode, credential } = parsed.data;
-          if (provider === "opencode") {
-            if (!options.openCodeProxy) {
-              return Response.json({ error: "OpenCode Go is not configured on this server." }, { status: 503, headers: CORS_HEADERS });
+          if (provider !== "codex") {
+            if (!loginLimiter.check(session.sub).allowed) {
+              return Response.json({ error: "Too many connection attempts. Try again later." }, { status: 429, headers: CORS_HEADERS });
             }
-            const status = await options.openCodeProxy.validateKey(credential);
-            if (status !== "valid") {
-              const error = status === "no_plan" ? "This key needs an active OpenCode Go subscription."
-                : status === "unauthorized" ? "OpenCode rejected this API key."
-                  : "Cloud Worker could not verify the OpenCode Go key. Try again later.";
-              return Response.json({ error }, { status: status === "unavailable" ? 502 : 400, headers: CORS_HEADERS });
+            const result = await providerModels(provider, credential, options.fetchProviderModels);
+            if ("error" in result) {
+              return Response.json({ error: result.error }, { status: result.status, headers: CORS_HEADERS });
+            }
+            if (provider === "opencode" && options.openCodeProxy && result.models.some((m) => m.id.startsWith("opencode-go/"))) {
+              const status = await options.openCodeProxy.validateKey(credential);
+              if (status !== "valid") {
+                const error = status === "no_plan" ? "This key needs an active OpenCode Go subscription."
+                  : status === "unauthorized" ? "OpenCode rejected this API key."
+                    : "Cloud Worker could not verify the OpenCode Go key. Try again later.";
+                return Response.json({ error }, { status: status === "unavailable" ? 502 : 400, headers: CORS_HEADERS });
+              }
             }
           }
+          providerAuthRelay.cancelForUser(session.sub, provider);
           await repo.saveAuthSession(provider, credential, session.sub, authMode);
+          if (provider === "claude") claudeTerminals.release(session.sub);
           await repo.updateUser(session.sub, {
-            defaultModel: provider === "opencode" ? DEFAULT_OPENCODE_MODEL : provider,
+            defaultModel: provider,
             defaultAuthMode: authMode,
           });
 
@@ -768,11 +808,9 @@ export function createServer(options: ServerOptions) {
             return Response.json({ error: "Invalid JSON body" }, { status: 400, headers: CORS_HEADERS });
           }
 
-          if (body.provider !== "codex") {
-            const error = body.provider === "claude"
-              ? "Claude requires a Claude Console API key. Add it in Settings."
-              : "Provider must be 'codex'";
-            return Response.json({ error }, { status: 400, headers: CORS_HEADERS });
+          const provider = ConnectedProviderSchema.safeParse(body?.provider);
+          if (!provider.success) {
+            return Response.json({ error: "Unknown provider" }, { status: 400, headers: CORS_HEADERS });
           }
 
           if (!loginLimiter.check(session.sub).allowed) {
@@ -780,8 +818,8 @@ export function createServer(options: ServerOptions) {
           }
 
           try {
-            const flow = await providerAuthRelay.startLoginFlow(repo, session.sub);
-            return Response.json({ flow }, { headers: CORS_HEADERS });
+            const flow = await providerAuthRelay.startLoginFlow(repo, session.sub, provider.data, options.fetchProviderModels);
+            return Response.json({ flow: ProviderAuthFlowSchema.parse(flow) }, { headers: CORS_HEADERS });
           } catch (err) {
             console.error("[auth] Could not start provider login", err);
             return Response.json({ error: "Could not start provider login" }, { status: 500, headers: CORS_HEADERS });
@@ -800,7 +838,16 @@ export function createServer(options: ServerOptions) {
           if (!flow || flow.userId !== session.sub) {
             return Response.json({ error: "Flow not found" }, { status: 404, headers: CORS_HEADERS });
           }
-          return Response.json({ flow }, { headers: CORS_HEADERS });
+          return Response.json({ flow: ProviderAuthFlowSchema.parse(flow) }, { headers: CORS_HEADERS });
+        }
+
+        if (path === "/api/auth/provider/terminal" && method === "POST") {
+          if (!session) return unauthorized(CORS_HEADERS);
+          const parsed = TerminalInputSchema.safeParse(await req.json().catch(() => null));
+          if (!parsed.success) return Response.json({ error: "Invalid terminal input" }, { status: 400, headers: CORS_HEADERS });
+          const ok = await providerAuthRelay.sendTerminalInput(parsed.data.flowId, session.sub, parsed.data.ciphertext)
+            .catch(() => false);
+          return Response.json({ ok }, { status: ok ? 200 : 404, headers: CORS_HEADERS });
         }
 
         // Cancel an interactive login flow
@@ -879,8 +926,8 @@ export function createServer(options: ServerOptions) {
         // Check if auth session is configured
         const authCheckMatch = path.match(/^\/api\/auth\/session\/([^/]+)$/);
         if (authCheckMatch && method === "GET") {
-          const parsedProvider = ConnectedProviderSchema.safeParse(authCheckMatch[1]);
-          if (!parsedProvider.success) {
+          const provider = ConnectedProviderSchema.safeParse(authCheckMatch[1]).data;
+          if (!provider) {
             return Response.json(
               { error: "Unknown provider" },
               { status: 400, headers: CORS_HEADERS },
@@ -888,15 +935,20 @@ export function createServer(options: ServerOptions) {
           }
 
           if (!session) return unauthorized(CORS_HEADERS);
-          const provider = parsedProvider.data;
           const dbRecord = await repo.getAuthSessionRecord(provider, session.sub);
-          const hasDbSession = provider === "codex" ? Boolean(dbRecord?.authJson.trim()) :
-            dbRecord?.authMode === "api_key" &&
-              (provider === "claude" ? ClaudeApiKeySchema : OpenCodeGoKeySchema).safeParse(dbRecord.authJson).success;
+          const nativeClaude = provider === "claude" && claudeTerminals.has(session.sub);
+          const subscribed = nativeClaude || (provider === "opencode" && dbRecord?.authMode === "subscription" &&
+            !!parseOpenCodeSession(dbRecord.authJson));
+          const keySchema = provider === "claude" ? ClaudeApiKeySchema : OpenCodeGoKeySchema;
+          const hasDbSession = provider === "codex"
+            ? Boolean(dbRecord?.authJson.trim())
+            : dbRecord?.authMode === "api_key" && keySchema.safeParse(dbRecord.authJson).success;
           const authMode = provider !== "codex" || dbRecord?.authMode === "api_key" ? "api_key" : "subscription";
 
           return Response.json(
-            { provider, configured: hasDbSession, authMode },
+            {
+              provider, configured: subscribed || hasDbSession, authMode: subscribed ? "subscription" : authMode,
+            },
             { headers: CORS_HEADERS },
           );
         }
@@ -1170,12 +1222,28 @@ export function createServer(options: ServerOptions) {
         // List models filtered by agent harness
         if (path === "/api/models" && method === "GET") {
           if (!session) return unauthorized(CORS_HEADERS);
-          const harnessParam = url.searchParams.get("harness");
-          const parsedHarness = ConnectedProviderSchema.safeParse(harnessParam);
-          if (harnessParam !== null && !parsedHarness.success) {
-            return Response.json({ error: "Unknown provider" }, { status: 400, headers: CORS_HEADERS });
+          const parsed = ConnectedProviderSchema.nullable().safeParse(url.searchParams.get("harness"));
+          if (!parsed.success) return Response.json({ error: "Unknown provider" }, { status: 400, headers: CORS_HEADERS });
+          const harness = parsed.data;
+          if (harness === "opencode" || harness === "claude") {
+            if (harness === "claude" && claudeTerminals.has(session.sub)) {
+              return Response.json({ models: CLAUDE_CODE_MODELS }, { headers: CORS_HEADERS });
+            }
+            if (harness === "opencode") {
+              const result = await openCodeModelsForUser(session.sub);
+              return Response.json(result, { status: "error" in result ? result.status : 200, headers: CORS_HEADERS });
+            }
+            const record = await repo.getAuthSessionRecord(harness, session.sub);
+            const key = ClaudeApiKeySchema.safeParse(record?.authJson);
+            if (record?.authMode !== "api_key" || !key.success) {
+              return Response.json({ models: [] }, { headers: CORS_HEADERS });
+            }
+            const result = await providerModels(harness, key.data, options.fetchProviderModels);
+            if ("error" in result) {
+              return Response.json({ error: result.error }, { status: result.status, headers: CORS_HEADERS });
+            }
+            return Response.json(result, { headers: CORS_HEADERS });
           }
-          const harness = parsedHarness.data;
           const authModeParam = url.searchParams.get("authMode");
 
           // Check if an API key is provided by the user for this harness

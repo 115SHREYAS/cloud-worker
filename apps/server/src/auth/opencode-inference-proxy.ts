@@ -1,6 +1,7 @@
 import { OPENCODE_GO_MODEL } from "@cloud-worker/shared";
 import type { OpenCodeProxyConnection } from "@cloud-worker/sandbox";
 import { z } from "zod";
+import type { OpenCodeAccess } from "./opencode-session.ts";
 import { InferenceTurns } from "./inference-turns.ts";
 
 export const OPENCODE_PROXY_PATH = "/api/worker/opencode";
@@ -8,12 +9,13 @@ const GO_ORIGIN = "https://opencode.ai/inference/go";
 const GO_CHAT_URL = `${GO_ORIGIN}/openai/v1/chat/completions`;
 const GO_USAGE_URL = `${GO_ORIGIN}/v1/usage`;
 const USER_AGENT = "Cloud-Worker/1.0";
-const GoRequestSchema = z.object({ model: z.literal(OPENCODE_GO_MODEL) }).passthrough();
+const GoRequestSchema = z.object({ model: z.string() }).passthrough();
+type GoCredential = string | (() => Promise<OpenCodeAccess>);
 
 type FetchUpstream = (url: string, options: RequestInit) => Promise<Response>;
 
 export class OpenCodeInferenceProxy {
-  private readonly turns = new InferenceTurns<{ apiKey: string; taskId: string }>();
+  private readonly turns = new InferenceTurns<{ credential: GoCredential; taskId: string; model: string }>();
   readonly baseUrl: string;
 
   constructor(origin: URL, private readonly fetchUpstream: FetchUpstream = fetch) {
@@ -37,13 +39,14 @@ export class OpenCodeInferenceProxy {
   }
 
   async withTurn<T>(
-    apiKey: string,
+    credential: GoCredential,
     taskId: string,
     lifetimeMs: number,
     signal: AbortSignal,
     run: (connection: OpenCodeProxyConnection) => Promise<T>,
+    model: string = OPENCODE_GO_MODEL,
   ): Promise<T> {
-    return this.turns.run({ apiKey, taskId }, lifetimeMs, signal, (token) => run({ baseUrl: this.baseUrl, token }));
+    return this.turns.run({ credential, taskId, model }, lifetimeMs, signal, (token) => run({ baseUrl: this.baseUrl, token }));
   }
 
   async forward(request: Request, url: URL): Promise<Response> {
@@ -53,14 +56,17 @@ export class OpenCodeInferenceProxy {
     const turn = this.turns.get(request);
     if (!turn) return proxyError(401, "The OpenCode execution token is invalid or expired.");
     const body = GoRequestSchema.safeParse(await request.json().catch(() => null));
-    if (!body.success) return proxyError(400, "This task supports only the configured OpenCode Go model.");
+    if (!body.success || body.data.model !== turn.value.model) return proxyError(400, "This task supports only the configured OpenCode Go model.");
 
-    const { apiKey, taskId } = turn.value;
+    const { credential, taskId } = turn.value;
+    const session = typeof credential === "string" ? { access: credential, orgId: undefined } : await credential().catch(() => null);
+    if (!session) return proxyError(401, "Reconnect your OpenCode Go subscription.");
     try {
       const response = await this.fetchUpstream(GO_CHAT_URL, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: "Bearer " + session.access,
+          ...(session.orgId && { "x-org-id": session.orgId }),
           "Content-Type": "application/json",
           "User-Agent": USER_AGENT,
           "x-opencode-session": taskId,

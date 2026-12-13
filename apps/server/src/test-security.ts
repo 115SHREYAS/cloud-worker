@@ -48,7 +48,14 @@ describe("Phase 6 Security & Hardening Controls", () => {
     const openCodeProxy = new OpenCodeInferenceProxy(new URL("https://worker.example"), async (_url, options) =>
       new Response(null, { status: new Headers(options.headers).get("authorization") === "Bearer oc_sk_owner" ? 200 : 403 }),
     );
-    const server = createServer({ port: 0, repo, eventBus, queue, openCodeProxy, tokenManager: fakeSetupTokenManager() });
+    const server = createServer({
+      port: 0, repo, eventBus, queue, openCodeProxy, tokenManager: fakeSetupTokenManager(),
+      fetchProviderModels: async (_url, init) => {
+        expect(new Headers(init.headers).get("authorization")).toMatch(/^Bearer oc_sk_(owner|no_plan)$/);
+        const kimi = { id: "kimi-k3", name: "Kimi K3", type: "chat", capabilities: { tools: { supported: true } } };
+        return Response.json({ "opencode-go": { models: { kimi } } });
+      },
+    });
     const headersFor = (sub: string, githubId: number) => ({
       Authorization: `Bearer ${createSessionToken({ sub, username: "setup-tester", githubId, email: "owner@example.test", avatarUrl: "" })}`,
       "Content-Type": "application/json",

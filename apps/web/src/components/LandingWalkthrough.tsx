@@ -132,11 +132,12 @@ export function LandingWalkthrough() {
         <section className="landing-wrap landing-providers" aria-labelledby="providers-title">
           <div>
             <h2 id="providers-title">Use the account you already have</h2>
-            <p>Use your ChatGPT account for Codex or connect an API key for either agent.</p>
+            <p>Use your ChatGPT, Claude Code, or OpenCode Go subscription, or connect an API key.</p>
           </div>
           <ul>
             <li><ProviderIcon provider="codex" size={22} /> OpenAI Codex</li>
             <li><ProviderIcon provider="claude" size={22} /> Claude Agent</li>
+            <li><ProviderIcon provider="opencode" size={22} /> OpenCode</li>
           </ul>
         </section>
 

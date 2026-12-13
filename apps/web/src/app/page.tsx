@@ -103,8 +103,9 @@ export default function DashboardPage() {
           }
 
           const returnUrl = new URL(window.location.href);
-          if (returnUrl.searchParams.get("settings") === "repositories") {
-            setSettingsTab("repositories");
+          const section = returnUrl.searchParams.get("settings");
+          if (section === "repositories" || section === "provider") {
+            setSettingsTab(section);
             returnUrl.searchParams.delete("settings");
             window.history.replaceState(null, "", returnUrl);
           }
@@ -309,6 +310,8 @@ export default function DashboardPage() {
               isSubmitting={isSubmittingTask}
               defaultModel={currentUser?.defaultModel || "codex"}
               defaultAuthMode={currentUser?.defaultAuthMode || "subscription"}
+              settingsOpen={settingsTab !== null}
+              onOpenProviderSettings={() => setSettingsTab("provider")}
               onOpenRepositorySettings={() => setSettingsTab("repositories")}
             />
           )}

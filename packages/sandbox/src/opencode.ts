@@ -1,20 +1,23 @@
 import { readFile } from "node:fs/promises";
-import { OPENCODE_GO_MODEL } from "@cloud-worker/shared";
+import { OPENCODE_GO_MODEL, OpenCodeModelSchema } from "@cloud-worker/shared";
 import type { SandboxManager } from "./sandbox";
 
 export const OPENCODE_DIR = "/home/user/.cloud-worker/opencode";
 export const OPENCODE_RUNNER = `${OPENCODE_DIR}/runner.mjs`;
 const PROXY_PROVIDER = "cloud-worker-go";
-export const OPENCODE_RUNTIME_MODEL = `${PROXY_PROVIDER}/${OPENCODE_GO_MODEL}`;
+export function openCodeRuntimeModel(model: string = OPENCODE_GO_MODEL) {
+  const parsed = OpenCodeModelSchema.parse("opencode-go/" + model);
+  return PROXY_PROVIDER + "/" + parsed.model;
+}
 
 // This is the Linux x64 binary package selected by @opencode/cli@2.4.5.
 const VERSION = "2.4.5";
 const RELEASE_URL = `https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-${VERSION}.tgz`;
 const RELEASE_SHA512 = "Y5N2G9CK3OyyNA32y4kI/zuQytLAeOJAWBJB/GGJVtSz7cZ1w2HM+mRd1GKuU51+8tQUrhLEmq96uaCfJF0mMQ==";
 
-export async function prepareOpenCode(sandbox: SandboxManager, proxyBaseUrl: string): Promise<void> {
+export async function prepareOpenCode(sandbox: SandboxManager, proxyBaseUrl: string, model: string = OPENCODE_GO_MODEL): Promise<void> {
   const config = {
-    model: OPENCODE_RUNTIME_MODEL,
+    model: openCodeRuntimeModel(model),
     update: "disable",
     providers: {
       [PROXY_PROVIDER]: {
@@ -22,7 +25,7 @@ export async function prepareOpenCode(sandbox: SandboxManager, proxyBaseUrl: str
         env: ["CLOUD_WORKER_OPENCODE_TOKEN"],
         package: "@opencode/ai/providers/openai-compatible",
         settings: { baseURL: proxyBaseUrl },
-        models: { [OPENCODE_GO_MODEL]: { name: "Kimi K3", tool_call: true } },
+        models: { [model]: { name: model, tool_call: true } },
       },
     },
     permissions: [

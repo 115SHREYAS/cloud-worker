@@ -1,5 +1,4 @@
-import type { StreamEvent, Task, TaskStatus, CreateTaskInput, GitHubInstallation, User, ReasoningEffort } from "@cloud-worker/shared";
-import type { AgentProvider } from "@cloud-worker/sandbox";
+import type { StreamEvent, Task, TaskStatus, CreateTaskInput, GitHubInstallation, User, ReasoningEffort, ConnectedProvider } from "@cloud-worker/shared";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { eq, desc, asc, inArray, and, or } from "drizzle-orm";
@@ -30,11 +29,11 @@ export interface TaskRepository {
   updateTask(id: string, updates: Partial<TaskRecord>): Promise<TaskRecord>;
   saveLog(taskId: string, event: StreamEvent): Promise<void>;
   getLogs(taskId: string): Promise<StreamEvent[]>;
-  saveAuthSession(provider: AgentProvider, authJson: string, userId?: string, authMode?: string): Promise<void>;
-  getAuthSession(provider: AgentProvider, userId?: string): Promise<string | null>;
-  getAuthSessionRecord(provider: AgentProvider, userId?: string): Promise<{ authJson: string; authMode: string; updatedAt: string } | null>;
+  saveAuthSession(provider: ConnectedProvider, authJson: string, userId?: string, authMode?: string): Promise<void>;
+  getAuthSession(provider: ConnectedProvider, userId?: string): Promise<string | null>;
+  getAuthSessionRecord(provider: ConnectedProvider, userId?: string): Promise<{ authJson: string; authMode: string; updatedAt: string } | null>;
   listAuthSessions(userId?: string): Promise<Array<{ provider: string; authMode: string; updatedAt: string }>>;
-  hasAuthSession(provider: AgentProvider, userId?: string): Promise<boolean>;
+  hasAuthSession(provider: ConnectedProvider, userId?: string): Promise<boolean>;
   saveInstallation(installation: GitHubInstallation): Promise<void>;
   getInstallation(installationId: number): Promise<GitHubInstallation | null>;
   listInstallations(): Promise<GitHubInstallation[]>;
@@ -257,7 +256,7 @@ export class DrizzleTaskRepository implements TaskRepository {
   }
 
   async saveAuthSession(
-    provider: AgentProvider,
+    provider: ConnectedProvider,
     authJson: string,
     userId = "default",
     authMode = "subscription",
@@ -290,13 +289,13 @@ export class DrizzleTaskRepository implements TaskRepository {
       });
   }
 
-  async getAuthSession(provider: AgentProvider, userId = "default"): Promise<string | null> {
+  async getAuthSession(provider: ConnectedProvider, userId = "default"): Promise<string | null> {
     const record = await this.getAuthSessionRecord(provider, userId);
     return record ? record.authJson : null;
   }
 
   async getAuthSessionRecord(
-    provider: AgentProvider,
+    provider: ConnectedProvider,
     userId = "default",
   ): Promise<{ authJson: string; authMode: string; updatedAt: string } | null> {
     const id = `${userId}:${provider}`;
@@ -338,7 +337,7 @@ export class DrizzleTaskRepository implements TaskRepository {
     }));
   }
 
-  async hasAuthSession(provider: AgentProvider, userId = "default"): Promise<boolean> {
+  async hasAuthSession(provider: ConnectedProvider, userId = "default"): Promise<boolean> {
     const session = await this.getAuthSession(provider, userId);
     return session !== null && session.trim().length > 0;
   }
@@ -618,7 +617,7 @@ export class MemoryTaskRepository implements TaskRepository {
   }
 
   async saveAuthSession(
-    provider: AgentProvider,
+    provider: ConnectedProvider,
     authJson: string,
     userId = "default",
     authMode = "subscription",
@@ -628,13 +627,13 @@ export class MemoryTaskRepository implements TaskRepository {
     this.sessionMeta.set(id, { authMode, updatedAt: new Date().toISOString() });
   }
 
-  async getAuthSession(provider: AgentProvider, userId = "default"): Promise<string | null> {
+  async getAuthSession(provider: ConnectedProvider, userId = "default"): Promise<string | null> {
     const id = `${userId}:${provider}`;
     return this.sessions.get(id) ?? null;
   }
 
   async getAuthSessionRecord(
-    provider: AgentProvider,
+    provider: ConnectedProvider,
     userId = "default",
   ): Promise<{ authJson: string; authMode: string; updatedAt: string } | null> {
     const id = `${userId}:${provider}`;
@@ -664,7 +663,7 @@ export class MemoryTaskRepository implements TaskRepository {
     return results;
   }
 
-  async hasAuthSession(provider: AgentProvider, userId = "default"): Promise<boolean> {
+  async hasAuthSession(provider: ConnectedProvider, userId = "default"): Promise<boolean> {
     const id = `${userId}:${provider}`;
     const session = this.sessions.get(id);
     return session !== undefined && session.trim().length > 0;
