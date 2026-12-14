@@ -25,6 +25,7 @@
 body {
   background: var(--background);
   color: var(--foreground);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
 @layer base {
@@ -363,6 +364,7 @@ body {
 /* The new task, conversation, and follow-up dock share one reading width. */
 .cw-workspace {
   --workspace-content-width: 48rem;
+  height: calc(var(--workspace-viewport-height, 100dvh) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 }
 
 .cw-composer-trigger,
@@ -403,6 +405,27 @@ body {
 }
 
 .cw-composer-select option { background: var(--panel); }
+
+@media (max-width: 63.999rem) {
+  .cw-history-drawer {
+    inset: env(safe-area-inset-top) auto env(safe-area-inset-bottom) env(safe-area-inset-left);
+    height: auto;
+  }
+}
+
+@media (max-width: 39.999rem) {
+  .cw-settings-dialog {
+    inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 1rem);
+    height: calc(var(--workspace-viewport-height, 100dvh) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1rem);
+  }
+
+  .cw-icon-button { width: 2.75rem; height: 2.75rem; }
+  .cw-tab, .cw-button, .cw-composer-trigger, .cw-composer-select { min-height: 2.75rem; }
+  .cw-workspace :is(input[type="search"], input[type="text"], input[type="password"], textarea, .cw-composer-select) {
+    font-size: 1rem;
+  }
+}
 
 .cw-workspace-popover {
   box-shadow: 0 8px 20px rgb(0 0 0 / 40%);

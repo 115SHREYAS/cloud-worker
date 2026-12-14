@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
+import { PwaRegistration } from "../components/PwaRegistration";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -20,7 +21,7 @@ export const metadata: Metadata = {
     icon: [
       { url: "/cloud-worker-tab.svg", type: "image/svg+xml", sizes: "any" },
     ],
-    apple: "/logo.svg",
+    apple: { url: "/pwa/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
   },
 };
 
@@ -28,6 +29,8 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 5,
+  viewportFit: "cover",
+  themeColor: "#08090d",
 };
 
 export default function RootLayout({
@@ -88,6 +91,7 @@ export default function RootLayout({
         className="min-h-full w-full bg-background text-foreground flex flex-col overflow-x-hidden overflow-y-auto"
       >
         {children}
+        <PwaRegistration />
         <Analytics />
       </body>
     </html>

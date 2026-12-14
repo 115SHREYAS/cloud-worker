@@ -173,7 +173,7 @@ function FollowUpComposer({
           <button
             type="submit"
             disabled={!prompt.trim() || operation !== null || !canSend}
-            className="cw-button cw-button-primary size-9 shrink-0 p-0"
+            className="cw-button cw-button-primary size-11 shrink-0 p-0 sm:size-9"
             aria-label={sendLabel}
             title={sendLabel}
           >

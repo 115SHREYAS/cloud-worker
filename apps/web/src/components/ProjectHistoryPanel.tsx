@@ -282,7 +282,7 @@ export function ProjectHistoryPanel({
         id="project-threads"
         aria-label="Project threads"
         hidden={!isOpen}
-        className={`fixed inset-y-0 left-0 z-50 h-full w-[min(18rem,calc(100vw-3rem))] shrink-0 flex-col border-r border-line bg-panel text-zinc-100 lg:static lg:w-68 ${
+        className={`cw-history-drawer fixed inset-y-0 left-0 z-50 h-full w-[min(18rem,calc(100vw-3rem))] shrink-0 flex-col border-r border-line bg-panel text-zinc-100 lg:static lg:w-68 ${
           isOpen ? "flex" : "hidden"
         }`}
       >

@@ -535,8 +535,8 @@ export function T3TaskComposer({
             className="block w-full resize-none bg-transparent text-sm leading-relaxed text-zinc-100 placeholder-zinc-500 focus:outline-hidden sm:text-base"
           />
 
-          <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] items-center gap-1 border-t border-line pt-2.5 sm:gap-2">
-            <label className="cw-composer-trigger relative grid size-9 place-items-center" title={providers[harness].name}>
+          <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center gap-1 border-t border-line pt-2.5 min-[375px]:grid-cols-[2.75rem_minmax(0,1fr)_6.25rem_2.75rem] sm:grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] sm:gap-2">
+            <label className="cw-composer-trigger relative grid size-11 place-items-center sm:size-9" title={providers[harness].name}>
               <ProviderIcon provider={harness} />
               <ChevronDown size={9} className="pointer-events-none absolute right-0.5 bottom-1 text-zinc-500" />
               <select
@@ -585,7 +585,7 @@ export function T3TaskComposer({
               <ChevronDown size={13} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-zinc-500" />
             </label>
 
-            <label className="relative min-w-0">
+            <label className="relative col-start-2 row-start-2 min-w-0 min-[375px]:col-start-auto min-[375px]:row-start-auto">
               <select
                 aria-label="Reasoning effort"
                 disabled={!selectedModelObj?.supportsReasoning}
@@ -607,7 +607,7 @@ export function T3TaskComposer({
             <button
               type="submit"
               disabled={!selectedModelObj || !prompt.trim() || isSubmitting || isFetchingBranches}
-              className="cw-button cw-button-primary ml-1 size-9 p-0"
+              className="cw-button cw-button-primary col-start-3 row-start-1 size-11 p-0 min-[375px]:col-start-auto min-[375px]:row-start-auto sm:ml-1 sm:size-9"
               aria-label="Start task"
               title="Start task"
             >

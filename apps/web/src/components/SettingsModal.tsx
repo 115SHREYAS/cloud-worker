@@ -13,6 +13,7 @@ import { SubscriptionLogin } from "./SubscriptionLogin";
 import { ProviderIcon } from "./ProviderIcon";
 import { RepositorySettings } from "./RepositorySettings";
 import { SkillSettings } from "./SkillSettings";
+import { DeviceNotifications } from "./DeviceNotifications";
 
 export type SettingsTab = "account" | "repositories" | "provider" | "skills";
 
@@ -380,6 +381,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
                         {isSigningOut ? "Signing out…" : "Sign out"}
                       </button>
                     </div>
+                    <DeviceNotifications />
                   </div>
                 )}
                 {tab === "repositories" && (

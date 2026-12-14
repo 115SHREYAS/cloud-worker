@@ -12,6 +12,8 @@ import {
   SaveCredentialsInputSchema,
   UpdateOnboardingInputSchema,
   AVAILABLE_MODELS,
+  DevicePushRequestSchema,
+  PushEndpointSchema,
   type StreamEvent,
   type GitHubInstallation,
 } from "@cloud-worker/shared";
@@ -42,6 +44,7 @@ import { CLAUDE_PROXY_PATH, type ClaudeInferenceProxy } from "./auth/claude-infe
 import { OPENCODE_PROXY_PATH, type OpenCodeInferenceProxy } from "./auth/opencode-inference-proxy.ts";
 import type { TaskWorker } from "./queue/task-worker.ts";
 import { handleSkills } from "./skills.ts";
+import type { TaskPush } from "./task-push.ts";
 
 export interface ServerOptions {
   port?: number;
@@ -55,6 +58,7 @@ export interface ServerOptions {
   tokenManager?: GitHubTokenManager;
   taskLimiter?: RateLimiter;
   webhookLimiter?: RateLimiter;
+  taskPush?: TaskPush;
 }
 
 function buildCorsHeaders(origin: string | null): Record<string, string> {
@@ -158,6 +162,7 @@ export function createServer(options: ServerOptions) {
 
   const loginLimiter = new RateLimiter({ windowMs: 15 * 60_000, maxRequests: 5 });
   const skillLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
+  const pushLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 30 });
   const server = Bun.serve({
     port,
     async fetch(req: Request, server): Promise<Response> {
@@ -207,6 +212,28 @@ export function createServer(options: ServerOptions) {
             return Response.json({ error: "Too many skill requests. Try again in a minute." }, { status: 429, headers: CORS_HEADERS });
           }
           return await handleSkills(req, repo, session.sub, CORS_HEADERS);
+        }
+
+        if (path === "/api/push" && (method === "GET" || method === "POST")) {
+          if (!session) return unauthorized(CORS_HEADERS);
+          const publicKey = options.taskPush?.publicKey ?? null;
+          if (method === "GET") return Response.json({ publicKey }, { headers: CORS_HEADERS });
+          if (!pushLimiter.check(session.sub).allowed) {
+            return Response.json({ error: "Try again in a minute." }, { status: 429, headers: CORS_HEADERS });
+          }
+          const parsed = DevicePushRequestSchema.safeParse(await req.json().catch(() => null));
+          if (!parsed.success) {
+            return Response.json({ error: "This browser's notification subscription is unsupported or invalid." }, { status: 400, headers: CORS_HEADERS });
+          }
+          const input = parsed.data;
+          if (input.action === "enable") {
+            if (!publicKey) return Response.json({ error: "Notifications are unavailable." }, { status: 503, headers: CORS_HEADERS });
+            await repo.savePushSubscription(session.sub, input.subscription);
+            return Response.json({ enabled: true }, { headers: CORS_HEADERS });
+          }
+          if (input.action === "disable") await repo.removePushSubscription(session.sub, input.endpoint);
+          const enabled = input.action === "status" && (await repo.listPushSubscriptions(session.sub, input.endpoint)).length > 0;
+          return Response.json({ enabled }, { headers: CORS_HEADERS });
         }
 
         // List tasks (session user's tasks only)
@@ -719,6 +746,12 @@ export function createServer(options: ServerOptions) {
         // Logout
         if (path === "/api/auth/logout" && method === "POST") {
           if (session) {
+            const device = z.object({ pushEndpoint: PushEndpointSchema }).safeParse(await req.json().catch(() => null));
+            if (device.success) {
+              await repo.removePushSubscription(session.sub, device.data.pushEndpoint).catch(() => {
+                console.warn("[push] Could not remove device subscription on sign-out");
+              });
+            }
             providerAuthRelay.cancelForUser(session.sub);
             claudeTerminals.release(session.sub);
           }

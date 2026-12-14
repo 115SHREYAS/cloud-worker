@@ -35,6 +35,14 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     "payload" jsonb NOT NULL
   )`,
 
+  `CREATE TABLE IF NOT EXISTS "push_subscriptions" (
+    "endpoint" text PRIMARY KEY NOT NULL,
+    "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "revision" text NOT NULL,
+    "keys" jsonb NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "push_subscriptions_user_id_idx" ON "push_subscriptions" ("user_id")`,
+
   `CREATE TABLE IF NOT EXISTS "github_installations" (
     "id" text PRIMARY KEY NOT NULL,
     "installation_id" integer NOT NULL UNIQUE,

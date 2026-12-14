@@ -11,9 +11,28 @@ import type {
   UserSettings,
   ModelOption,
   ConnectedProvider,
+  DevicePushRequest,
 } from "@cloud-worker/shared";
+import { getDeviceSubscription } from "./pwa";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
+
+export async function getPushPublicKey(): Promise<string | null> {
+  const res = await fetch(`${API_BASE}/api/push`);
+  if (!res.ok) throw new Error("Could not check notification availability.");
+  return (await res.json()).publicKey;
+}
+
+export async function updateDevicePush(input: DevicePushRequest): Promise<boolean> {
+  const res = await fetch(`${API_BASE}/api/push`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const result = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(result?.error || "Could not update notifications on this device.");
+  return result.enabled;
+}
 
 export async function skillLibrary(change?: SkillChange) {
   const res = await fetch(`${API_BASE}/api/skills`, {
@@ -39,7 +58,7 @@ export async function fetchTasks(limit = 50): Promise<Task[]> {
 }
 
 export async function fetchTask(id: string): Promise<Task> {
-  const res = await fetch(`${API_BASE}/api/tasks/${id}`);
+  const res = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(id)}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch task ${id}: ${res.statusText}`);
   }
@@ -222,12 +241,18 @@ export async function getCurrentUser(): Promise<UserPublicProfile | null> {
 }
 
 export async function logout(): Promise<void> {
+  const subscription = await getDeviceSubscription().catch(() => null);
   const res = await fetch(`${API_BASE}/api/auth/logout`, {
     method: "POST",
+    ...(subscription && {
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pushEndpoint: subscription.endpoint }),
+    }),
   });
   if (!res.ok) {
     throw new Error(`Failed to log out: ${res.statusText}`);
   }
+  if (subscription) await subscription.unsubscribe().catch(() => {});
 }
 
 export async function getUserSettings(): Promise<UserSettings> {

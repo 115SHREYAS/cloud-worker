@@ -6,6 +6,7 @@ import { createServer } from "./src/server.ts";
 import { GitHubTokenManager, syncGitHubInstallations } from "./src/github/index.ts";
 import { OpenCodeInferenceProxy } from "./src/auth/opencode-inference-proxy.ts";
 import { ClaudeInferenceProxy } from "./src/auth/claude-inference-proxy.ts";
+import { TaskPush, withTaskPush } from "./src/task-push.ts";
 
 async function bootstrap() {
   console.log("Starting Cloud Worker Control Plane...");
@@ -17,7 +18,10 @@ async function bootstrap() {
   const repo = await createTaskRepository(config.DATABASE_URL);
 
   // 3. Initialize real-time event bus (Redis Pub/Sub or Memory fallback)
-  const eventBus = await createEventBus(config.REDIS_URL);
+  const bus = await createEventBus(config.REDIS_URL);
+  const { WEB_PUSH_PUBLIC_KEY: publicKey, WEB_PUSH_PRIVATE_KEY: privateKey, WEB_PUSH_SUBJECT: subject } = config;
+  const taskPush = publicKey && privateKey && subject ? new TaskPush(repo, { publicKey, privateKey, subject }) : undefined;
+  const eventBus = taskPush ? withTaskPush(bus, taskPush) : bus;
 
   // 4. Initialize GitHub App token manager
   const tokenManager = new GitHubTokenManager();
@@ -69,6 +73,7 @@ async function bootstrap() {
     tokenManager,
     claudeProxy,
     openCodeProxy: openCode?.proxy,
+    taskPush,
   });
 
   console.log(`Cloud Worker API listening at http://localhost:${server.port}`);

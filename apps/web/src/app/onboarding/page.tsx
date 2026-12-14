@@ -295,9 +295,9 @@ function OnboardingWizard() {
         <Brand />
 
         {currentUser && (
-          <div className="flex items-center gap-2 text-xs text-zinc-400">
-            <span>Signed in as</span>
-            <span className="font-mono text-zinc-200">{currentUser.username}</span>
+          <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-400">
+            <span className="hidden shrink-0 sm:inline">Signed in as</span>
+            <span className="truncate font-mono text-zinc-200" title={currentUser.username}>{currentUser.username}</span>
           </div>
         )}
       </SiteHeader>
@@ -655,7 +655,7 @@ function OnboardingWizard() {
                             value={credentialValue}
                             onChange={(e) => setCredentialValue(e.target.value)}
                             placeholder="Paste contents of ~/.codex/auth.json..."
-                            className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden resize-none leading-relaxed"
+                            className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-base font-mono text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden resize-none leading-relaxed sm:text-xs"
                           />
                           <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 space-y-1.5">
                             <p className="text-xs font-medium text-zinc-300">
@@ -704,7 +704,7 @@ function OnboardingWizard() {
                       onChange={(e) => setCredentialValue(e.target.value)}
                       autoComplete="off"
                       placeholder={providers[selectedProvider].keyPlaceholder}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden"
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-base font-mono text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden sm:text-xs"
                     />
                     <p className="text-[11px] text-zinc-500">
                       {providers[selectedProvider].keyHint}

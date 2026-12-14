@@ -1,10 +1,11 @@
-import type { StreamEvent, Task, TaskStatus, CreateTaskInput, GitHubInstallation, User, ReasoningEffort, ConnectedProvider } from "@cloud-worker/shared";
+import type { StreamEvent, Task, TaskStatus, CreateTaskInput, GitHubInstallation, User, ReasoningEffort, ConnectedProvider, DevicePushSubscription } from "@cloud-worker/shared";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { eq, desc, asc, inArray, and, or } from "drizzle-orm";
 import {
   users,
   skillLibraries,
+  pushSubscriptions,
   tasks,
   taskLogs,
   authSessions,
@@ -24,11 +25,15 @@ export interface TaskRecord extends Task {
 }
 
 type LibraryRecord = Omit<typeof skillLibraries.$inferSelect, "userId">;
+type PushSubscriptionRecord = typeof pushSubscriptions.$inferSelect;
 
 export interface TaskRepository {
   getSkillRevision(userId: string): Promise<string | null>;
   getSkillLibrary(userId: string): Promise<LibraryRecord | null>;
   saveSkillLibrary(userId: string, previous: string | null, library: LibraryRecord): Promise<boolean>;
+  listPushSubscriptions(userId: string, endpoint?: string): Promise<PushSubscriptionRecord[]>;
+  savePushSubscription(userId: string, subscription: DevicePushSubscription): Promise<void>;
+  removePushSubscription(userId: string, endpoint: string, revision?: string): Promise<void>;
   createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string, skillRevision?: string): Promise<TaskRecord>;
   getTask(id: string): Promise<TaskRecord | null>;
   listTasks(limit?: number, userId?: string): Promise<TaskRecord[]>;
@@ -148,6 +153,27 @@ export class DrizzleTaskRepository implements TaskRepository {
           eq(skillLibraries.userId, userId), eq(skillLibraries.revision, previous),
         )).returning(fields);
     return changed.length === 1;
+  }
+
+  async listPushSubscriptions(userId: string, endpoint?: string) {
+    return this.db.select().from(pushSubscriptions).where(and(
+      eq(pushSubscriptions.userId, userId),
+      endpoint === undefined ? undefined : eq(pushSubscriptions.endpoint, endpoint),
+    ));
+  }
+
+  async savePushSubscription(userId: string, subscription: DevicePushSubscription) {
+    const values = { userId, keys: subscription.keys, revision: crypto.randomUUID() };
+    await this.db.insert(pushSubscriptions).values({ endpoint: subscription.endpoint, ...values })
+      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: values });
+  }
+
+  async removePushSubscription(userId: string, endpoint: string, revision?: string) {
+    await this.db.delete(pushSubscriptions).where(and(
+      eq(pushSubscriptions.userId, userId),
+      eq(pushSubscriptions.endpoint, endpoint),
+      revision === undefined ? undefined : eq(pushSubscriptions.revision, revision),
+    ));
   }
 
   async createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string, skillRevision?: string): Promise<TaskRecord> {
@@ -580,6 +606,7 @@ export class MemoryTaskRepository implements TaskRepository {
   private readonly userInstallations = new Map<string, Set<number>>();
   private readonly users = new Map<string, User>();
   private readonly libraries = new Map<string, LibraryRecord>();
+  private readonly pushSubscriptions = new Map<string, PushSubscriptionRecord>();
 
   async getSkillRevision(userId: string) {
     return this.libraries.get(userId)?.revision ?? null;
@@ -593,6 +620,25 @@ export class MemoryTaskRepository implements TaskRepository {
     if ((this.libraries.get(userId)?.revision ?? null) !== previous) return false;
     this.libraries.set(userId, library);
     return true;
+  }
+
+  async listPushSubscriptions(userId: string, endpoint?: string) {
+    if (endpoint !== undefined) {
+      const record = this.pushSubscriptions.get(endpoint);
+      return record?.userId === userId ? [record] : [];
+    }
+    return [...this.pushSubscriptions.values()].filter((record) => record.userId === userId);
+  }
+
+  async savePushSubscription(userId: string, subscription: DevicePushSubscription) {
+    this.pushSubscriptions.set(subscription.endpoint, { ...subscription, userId, revision: crypto.randomUUID() });
+  }
+
+  async removePushSubscription(userId: string, endpoint: string, revision?: string) {
+    const record = this.pushSubscriptions.get(endpoint);
+    if (record?.userId === userId && (revision === undefined || record.revision === revision)) {
+      this.pushSubscriptions.delete(endpoint);
+    }
   }
 
   async createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string, skillRevision?: string): Promise<TaskRecord> {

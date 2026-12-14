@@ -1,4 +1,5 @@
-import { pgTable, text, integer, real, timestamp, jsonb, boolean } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, real, timestamp, jsonb, boolean, index } from "drizzle-orm/pg-core";
+import type { DevicePushSubscription } from "@cloud-worker/shared";
 import type { EncryptedPayload } from "../security/crypto.ts";
 
 export const users = pgTable("users", {
@@ -19,6 +20,13 @@ export const skillLibraries = pgTable("skill_libraries", {
   revision: text("revision").notNull(),
   payload: jsonb("payload").$type<EncryptedPayload>().notNull(),
 });
+
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  endpoint: text("endpoint").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  revision: text("revision").notNull(),
+  keys: jsonb("keys").$type<DevicePushSubscription["keys"]>().notNull(),
+}, (table) => [index("push_subscriptions_user_id_idx").on(table.userId)]);
 
 export const tasks = pgTable("tasks", {
   id: text("id").primaryKey(),

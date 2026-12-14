@@ -55,6 +55,14 @@ Create a `.env` file at the repository root. Use [the environment example](.env.
 > [!TIP]
 > Start with a test repository. A task that makes changes can push a branch and open a pull request automatically.
 
+## Mobile web app
+
+Open the HTTPS dashboard in Chrome on Android and choose **Install app** or **Add to Home screen** from the browser menu. On iPhone or iPad, open it in Safari and choose **Share → Add to Home Screen**. Open Cloud Worker from its new icon.
+
+Enable alerts from **Settings → Account → Task notifications** on each device. Alerts cover turns ready for follow-up, completed tasks, and failed tasks. Tapping an alert opens the task. On iOS and iPadOS, notifications require version 16.4 or later and the installed Home Screen app.
+
+To enable alerts on a deployment, generate a VAPID key pair once with `pnpm --filter @cloud-worker/server exec web-push generate-vapid-keys`. Set `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` on the control plane. Use a contact such as `mailto:admin@example.com` for the subject. Keep the key pair across deploys and use PostgreSQL to keep device subscriptions across restarts. The dashboard and live task streams need a network connection.
+
 ## Personal skills
 
 Open **Settings → Skills → Choose folder**. Pick one skill folder or your local `~/.agents/skills`, `~/.codex/skills` or `~/.claude/skills` directory. Review the file lists, select the skills you trust, then click **Import selected**. Reimport a folder to update it. A matching name replaces the saved version only when selected.
