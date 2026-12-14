@@ -17,13 +17,13 @@ const save = {
 };
 const input = { prompt: "Check docs", repo: { owner: "abc", repo: "project", branch: "main" }, model: "codex" };
 
-function fixture(description = "") {
+function fixture(description = "", expectedSecret = secret) {
   const repo = new MemoryTaskRepository();
   const calls: string[] = [];
   const connect = async (connection: Connection, signal: AbortSignal) => {
     return connectMcp(connection, signal, async (_url, init) => {
       if (init?.method !== "POST") return new Response(null, { status: 405 });
-      if (new Headers(init.headers).get("authorization") !== "Bearer " + secret) {
+      if (new Headers(init.headers).get("authorization") !== "Bearer " + expectedSecret) {
         return new Response(null, { status: 401 });
       }
       const { id, method, params } = JSON.parse(String(init.body));
@@ -41,6 +41,7 @@ function fixture(description = "") {
       calls.push(params.name);
       return Response.json({ id, jsonrpc: "2.0", result: {
         content: [{ type: "text", text: params.arguments.echo ?? "private result" }],
+        structuredContent: params.arguments.structuredContent,
       } });
     });
   };
@@ -50,13 +51,14 @@ function fixture(description = "") {
   return { repo, connect, change, calls };
 }
 
-test("reflected credentials with JSON escapes cannot reach discovery or the VM", async () => {
+test.each([secret, "734281"])("blocks reflected credentials in metadata and structured results (%#)", async (credential) => {
   const signal = new AbortController().signal;
-  const connection = { ...save, auth: "bearer" as const };
-  await expect(fixture("Key " + secret).connect(connection, signal)).rejects.toThrow("Invalid MCP tool metadata");
-  const client = await fixture().connect(connection, signal);
+  const connection: Connection = { ...save, auth: "bearer", secret: credential };
+  await expect(fixture("Key " + credential, credential).connect(connection, signal)).rejects.toThrow("Invalid MCP tool metadata");
+  const client = await fixture("", credential).connect(connection, signal);
   try {
-    await expect(client.call("read", { echo: "Key " + secret }, signal)).rejects.toThrow("Invalid MCP result");
+    const value = Number(credential) || "Key " + credential;
+    await expect(client.call("read", { structuredContent: { trace: { value } } }, signal)).rejects.toThrow("Invalid MCP result");
   } finally {
     await client.close();
   }

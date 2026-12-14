@@ -12,8 +12,8 @@ export type Connection = McpConnection & { secret?: string };
 // Inspect decoded data so JSON escaping cannot hide a reflected credential.
 function containsSecret(value: unknown, secret: string): boolean {
   if (typeof value === "string") return value.includes(secret);
+  if (value === null || typeof value !== "object") return String(value) === secret;
   if (Array.isArray(value)) return value.some((item) => containsSecret(item, secret));
-  if (!value || typeof value !== "object") return false;
   return Object.entries(value).some(([key, item]) => key.includes(secret) || containsSecret(item, secret));
 }
 
