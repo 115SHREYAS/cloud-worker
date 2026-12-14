@@ -87,6 +87,57 @@ body {
   .cw-icon-button:hover { background: var(--elevated); color: var(--foreground); }
   .cw-icon-button:disabled { opacity: 0.5; cursor: default; }
 
+  .cw-settings-dialog {
+    position: fixed;
+    width: min(52rem, calc(100% - 1.5rem));
+    height: calc(100dvh - 1.5rem);
+    max-width: none;
+    max-height: none;
+  }
+
+  .cw-settings-nav {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.125rem;
+    color: #a1a1aa;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .cw-settings-nav:hover,
+  .cw-settings-nav[aria-pressed="true"] {
+    background: var(--elevated);
+    color: var(--foreground);
+  }
+
+  .cw-settings-nav[aria-pressed="true"] { color: var(--accent); }
+
+  .cw-settings-list {
+    border: 1px solid var(--line);
+    border-radius: 0.625rem;
+    background: var(--panel);
+  }
+
+  .cw-settings-list > * + * { border-top: 1px solid var(--line); }
+
+  @media (min-width: 40rem) {
+    .cw-settings-dialog { height: min(38rem, calc(100dvh - 2rem)); }
+
+    .cw-settings-nav {
+      flex-direction: row;
+      justify-content: flex-start;
+      gap: 0.625rem;
+      padding: 0.625rem 0.75rem;
+      font-size: 0.8125rem;
+    }
+  }
+
   .cw-composer {
     border: 1px solid var(--line);
     border-radius: 0.875rem;

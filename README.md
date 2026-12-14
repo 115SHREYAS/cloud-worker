@@ -4,6 +4,7 @@
   <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
   <a href="#run-your-first-task">First task</a> &nbsp;·&nbsp;
   <a href="#providers">Providers</a> &nbsp;·&nbsp;
+  <a href="#personal-skills">Skills</a> &nbsp;·&nbsp;
   <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
   <a href="#development">Development</a>
 </p>
@@ -53,6 +54,26 @@ Create a `.env` file at the repository root. Use [the environment example](.env.
 
 > [!TIP]
 > Start with a test repository. A task that makes changes can push a branch and open a pull request automatically.
+
+## Personal skills
+
+Open **Settings → Skills → Choose folder**. Pick one skill folder or your local `~/.agents/skills`, `~/.codex/skills` or `~/.claude/skills` directory. Review the file lists, select the skills you trust, then click **Import selected**. Reimport a folder to update it. A matching name replaces the saved version only when selected.
+
+Each folder needs a UTF-8 `SKILL.md` with YAML frontmatter and instructions. For example, save this as `review-tests/SKILL.md`.
+
+```markdown
+---
+name: review-tests
+description: Use when reviewing a change to check whether tests cover its failure cases.
+---
+Read the diff and the affected tests. Identify one missing failure case and explain how to reproduce it.
+```
+
+Try `$review-tests Check this patch` with Codex or `/review-tests Check this patch` with Claude. The [Codex harness](https://developers.openai.com/codex/skills/) and [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/skills) can also choose skills by description. They load instructions on demand and can read bundled scripts, references and assets. Tools, credentials and dependencies on your laptop stay local.
+
+- **Scope.** Enabled skills are available to new Codex and Claude tasks submitted through the dashboard or task API. OpenCode and GitHub webhook tasks skip personal skills. Warm follow-ups keep the installed files. If a saved library changes before a queued task loads it, restart that task to use the new version.
+- **Privacy.** Only import files you trust and remove secrets first. Every enabled file is accessible to the agent and processes in the task VM. Scripts can run there. Files live outside the git checkout under `/home/user/.codex/skills` or `/home/user/.claude/skills`. The server encrypts each account’s library with `ENCRYPTION_KEY`. In-memory development libraries disappear on restart.
+- **Limits.** Each account can store 64 skills, 256 files and 4 MiB in total, with at most 1 MiB per file. The importer skips hidden files, dependency folders and Python caches. It reads the selected folder once and never watches your computer.
 
 ## Providers
 

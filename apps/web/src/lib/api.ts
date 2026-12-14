@@ -1,4 +1,4 @@
-import { ProviderAuthFlowSchema, type ProviderAuthFlow } from "@cloud-worker/shared";
+import { ProviderAuthFlowSchema, SkillListSchema, type ProviderAuthFlow, type SkillChange } from "@cloud-worker/shared";
 import type {
   CreateTaskInput,
   Task,
@@ -14,6 +14,20 @@ import type {
 } from "@cloud-worker/shared";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
+
+export async function skillLibrary(change?: SkillChange) {
+  const res = await fetch(`${API_BASE}/api/skills`, {
+    method: change ? "POST" : "GET",
+    credentials: "include",
+    headers: change ? { "Content-Type": "application/json" } : undefined,
+    body: change ? JSON.stringify(change) : undefined,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.error || "Could not access your skills. Please try again.");
+  }
+  return SkillListSchema.parse(await res.json());
+}
 
 export async function fetchTasks(limit = 50): Promise<Task[]> {
   const res = await fetch(`${API_BASE}/api/tasks?limit=${limit}`);

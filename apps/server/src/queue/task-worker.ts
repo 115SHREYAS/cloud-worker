@@ -5,7 +5,8 @@ import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName } from "@cloud-
 import { ClaudeApiKeySchema, ClaudeCodeModelSchema, OpenCodeGoKeySchema, OpenCodeModelSchema, resolveTaskProvider, resolveClaudeModel, type ConnectedProvider } from "@cloud-worker/shared";
 import { claudeTerminals } from "../auth/claude-terminal.ts";
 import { openCodeAccess, type OpenCodeAccess } from "../auth/opencode-session.ts";
-import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, prepareOpenCode, type AgentAuthentication } from "@cloud-worker/sandbox";
+import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, installSkills, prepareOpenCode, type AgentAuthentication } from "@cloud-worker/sandbox";
+import { loadSkills } from "../skills.ts";
 import { ClaudeInferenceProxy } from "../auth/claude-inference-proxy.ts";
 import type { OpenCodeInferenceProxy } from "../auth/opencode-inference-proxy.ts";
 import { withSandboxRelay } from "../auth/sandbox-relay.ts";
@@ -602,6 +603,18 @@ export class TaskWorker {
         return;
       }
 
+      let skillCount = 0;
+      if (task.userId && task.skillRevision && provider !== "opencode") {
+        const library = await loadSkills(this.repo, task.userId);
+        if (library.revision !== task.skillRevision) {
+          throw new Error("Your personal skills changed while this task was queued. Start a new task to use the current library.");
+        }
+        skillCount = await installSkills(sandbox, provider, library.skills);
+        if (skillCount) {
+          await this.updateStatus(taskId, "cloning", `Installed ${skillCount} personal skill${skillCount === 1 ? "" : "s"} for ${provider}`);
+        }
+      }
+
       // 6. Start agent execution loop (multi-turn follow-up loop)
       let turn = 1;
       let currentPrompt = task.prompt;
@@ -654,6 +667,7 @@ export class TaskWorker {
 
         const runAgent = (agentAuth: AgentAuthentication) => AgentSession.create(taskSandbox, {
           ...agentAuth,
+          hasPersonalSkills: skillCount > 0,
           model: native?.slice("claude-code/".length) ?? openCode?.model ?? (provider === "claude" ? resolveClaudeModel(task.model) : task.model),
           reasoningEffort: task.reasoningEffort,
           workingBranch: task.workingBranch,

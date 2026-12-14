@@ -7,32 +7,22 @@ import {
   saveUserCredentials,
   saveAuthSession,
 } from "../lib/api";
-import {
-  X,
-  KeyRound,
-  Check,
-  AlertCircle,
-  Loader2,
-  ExternalLink,
-  LogOut,
-  User,
-  Cpu,
-  FolderGit2,
-  ChevronDown,
-  ChevronUp,
-} from "lucide-react";
+import { BookOpen, ChevronDown, CircleUser, ExternalLink, FolderGit2, Loader2, Plug, X } from "lucide-react";
 import { providers } from "../lib/providers";
 import { SubscriptionLogin } from "./SubscriptionLogin";
 import { ProviderIcon } from "./ProviderIcon";
 import { RepositorySettings } from "./RepositorySettings";
+import { SkillSettings } from "./SkillSettings";
 
-export type SettingsTab = "account" | "repositories" | "provider";
+export type SettingsTab = "account" | "repositories" | "provider" | "skills";
 
-const settingsTabs = [
-  { id: "account", label: "Account", icon: User },
-  { id: "repositories", label: "Repositories", icon: FolderGit2 },
-  { id: "provider", label: "Provider", icon: Cpu },
-] satisfies { id: SettingsTab; label: string; icon: typeof User }[];
+const settingsTabs: SettingsTab[] = ["account", "repositories", "provider", "skills"];
+const settingsSections = {
+  account: { title: "Account", icon: CircleUser, description: "Manage your profile and browser session." },
+  repositories: { title: "Repositories", icon: FolderGit2, description: "Manage which GitHub repositories Cloud Worker can access." },
+  provider: { title: "Providers", icon: Plug, description: "Connect an account to use its models in tasks." },
+  skills: { title: "Skills", icon: BookOpen, description: "Manage the personal skills available to new Codex and Claude tasks." },
+} satisfies Record<SettingsTab, { title: string; icon: typeof CircleUser; description: string }>;
 
 interface StatusInfo {
   configured: boolean;
@@ -70,6 +60,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
   const [isBusy, setIsBusy] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const section = settingsSections[tab];
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -156,26 +147,26 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     }
   };
 
-  const statusChip = (prov: ConnectedProvider) => {
+  const providerStatus = (prov: ConnectedProvider) => {
     const status = statuses[prov];
     if (!status) {
       return (
-        <span className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-500">
-          <Loader2 className="w-3 h-3 animate-spin" /> Checking...
+        <span className="flex items-center gap-1.5 text-xs text-zinc-400">
+          <Loader2 aria-hidden="true" className="size-3 motion-safe:animate-spin" /> Checking connection…
         </span>
       );
     }
     if (status.configured) {
       return (
-        <span className="flex items-center gap-1.5 text-[11px] font-mono font-medium text-emerald-400">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-          Connected · {status.authMode === "api_key" ? "API key" : "Subscription"}
+        <span className="flex items-center gap-1.5 text-xs text-zinc-300">
+          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-emerald-400" />
+          {status.authMode === "api_key" ? "API key connected" : "Subscription connected"}
         </span>
       );
     }
     return (
-      <span className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-500">
-        <span className="h-1.5 w-1.5 rounded-full bg-zinc-600" />
+      <span className="flex items-center gap-1.5 text-xs text-zinc-400">
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-zinc-600" />
         Not connected
       </span>
     );
@@ -185,31 +176,18 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     const meta = providers[prov];
 
     return (
-      <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-4">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-zinc-200">Connect {meta.name}</span>
-          <button
-            type="button"
-            onClick={closeConnectPanel}
-            disabled={isBusy}
-            className="text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
-          >
-            Cancel
-          </button>
-        </div>
-
+      <div id={`settings-provider-${prov}`} className="space-y-4 border-t border-line bg-background px-3 py-4 sm:px-4">
         {errorMsg && (
-          <div role="alert" className="flex items-center gap-2 text-xs text-rose-300">
-            <AlertCircle className="size-4 shrink-0" />
+          <p role="alert" className="break-words text-xs text-rose-300">
             {errorMsg}
-          </div>
+          </p>
         )}
 
-        <div className="flex gap-1 rounded-lg border border-line bg-panel p-1">
+        <div className="inline-flex max-w-full gap-1 rounded-lg border border-line bg-panel p-1" role="group" aria-label="Connection method">
           {[false, true].map((key) => (
             <button key={String(key)} type="button" aria-pressed={useKey === key} disabled={isBusy}
               onClick={() => { setUseKey(key); setApiKey(""); setManualCred(""); setErrorMsg(null); }}
-              className="flex-1 rounded-md px-2 py-1.5 text-xs font-medium text-zinc-400 aria-pressed:bg-zinc-800 aria-pressed:text-white">
+              className="cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-foreground aria-pressed:bg-elevated aria-pressed:text-accent">
               {key ? "API key" : "Subscription"}
             </button>
           ))}
@@ -221,23 +199,17 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
             void refreshStatus();
           }} />
         ) : (
-          <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 space-y-2.5">
-            <div className="flex flex-wrap items-start gap-2.5">
-              <span className="mt-0.5 flex items-center justify-center w-6 h-6 rounded-md bg-zinc-500/10 text-zinc-400 border border-zinc-500/20 shrink-0">
-                <KeyRound className="w-3 h-3" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium text-zinc-200">API key</p>
-                <p className="text-[11px] text-zinc-400 leading-relaxed mt-0.5">{meta.keyHint}</p>
-              </div>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <p className="leading-relaxed text-zinc-400">{meta.keyHint}</p>
               <a
                 href={meta.keyUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 transition-colors shrink-0"
+                className="inline-flex items-center gap-1 text-accent hover:underline"
               >
                 <span>{meta.keyLink}</span>
-                <ExternalLink className="w-3 h-3" />
+                <ExternalLink aria-hidden="true" className="size-3" />
               </a>
             </div>
             <form className="flex gap-2" onSubmit={(event) => {
@@ -251,12 +223,12 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
                 onChange={(e) => setApiKey(e.target.value)}
                 placeholder={meta.keyPlaceholder}
                 autoComplete="off"
-                className="min-w-0 flex-1 px-3 py-2 text-xs font-mono bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-200 placeholder-zinc-500 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                className="min-w-0 flex-1 rounded-md border border-line bg-panel px-3 py-2 font-mono text-xs text-foreground placeholder:text-zinc-500"
               />
               <button
                 type="submit"
                 disabled={isBusy || !apiKey.trim()}
-                className="px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50"
+                className="cw-button cw-button-primary text-xs"
               >
                 {isBusy ? "Connecting..." : "Connect"}
               </button>
@@ -265,39 +237,41 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
         )}
 
         {!useKey && prov === "codex" && (
-        <div className="pt-1 border-t border-zinc-800/60">
-          <button
-            type="button"
-            onClick={() => setShowManualPaste(!showManualPaste)}
-            className="flex items-center justify-between w-full text-xs text-zinc-400 hover:text-zinc-200 transition-colors py-1 cursor-pointer"
-          >
-            <span>Or paste session credentials manually</span>
-            {showManualPaste ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
+          <div className="border-t border-line pt-3">
+            <button
+              type="button"
+              onClick={() => setShowManualPaste(!showManualPaste)}
+              aria-expanded={showManualPaste}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 py-1 text-left text-xs text-zinc-400 hover:text-foreground"
+            >
+              <span>Paste session credentials</span>
+              <ChevronDown aria-hidden="true" className={`size-3.5 shrink-0 ${showManualPaste ? "rotate-180" : ""}`} />
+            </button>
 
-          {showManualPaste && (
-            <div className="mt-3 space-y-2.5">
-              <label className="block text-xs font-medium text-zinc-300">Session JSON (~/.codex/auth.json)</label>
-              <textarea
-                rows={3}
-                value={manualCred}
-                onChange={(e) => setManualCred(e.target.value)}
-                placeholder="Paste ~/.codex/auth.json content..."
-                className="w-full px-3 py-2 text-xs font-mono bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-200 placeholder-zinc-500 focus:outline-hidden focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors resize-none leading-relaxed"
-              />
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleSaveManual}
-                  disabled={isBusy || !manualCred.trim()}
-                  className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50"
-                >
-                  {isBusy ? "Saving..." : "Save credentials"}
-                </button>
+            {showManualPaste && (
+              <div className="mt-3 space-y-2.5">
+                <label htmlFor="settings-session-json" className="block text-xs font-medium text-zinc-300">Session JSON (~/.codex/auth.json)</label>
+                <textarea
+                  id="settings-session-json"
+                  rows={3}
+                  value={manualCred}
+                  onChange={(e) => setManualCred(e.target.value)}
+                  placeholder="Paste ~/.codex/auth.json content..."
+                  className="w-full resize-y rounded-md border border-line bg-panel px-3 py-2 font-mono text-xs leading-relaxed text-foreground placeholder:text-zinc-500"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSaveManual}
+                    disabled={isBusy || !manualCred.trim()}
+                    className="cw-button cw-button-secondary text-xs"
+                  >
+                    {isBusy ? "Saving..." : "Save credentials"}
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
         )}
       </div>
     );
@@ -307,37 +281,31 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     const meta = providers[prov];
     const status = statuses[prov];
     const isConnected = status?.configured === true;
+    const isOpen = connectingProvider === prov;
+    const action = isOpen ? "Close" : isConnected ? "Update" : "Connect";
 
     return (
-      <div key={prov} className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex min-w-0 items-center gap-3">
-            <ProviderIcon provider={prov} size={24} />
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-zinc-100 truncate">{meta.name}</p>
-              <p className="text-xs leading-relaxed text-zinc-400">{meta.tagline}</p>
-            </div>
+      <li key={prov}>
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 px-3 py-3.5 sm:gap-3 sm:px-4">
+          <ProviderIcon provider={prov} size={18} />
+          <div className="min-w-0 space-y-1">
+            <h4 className="text-sm leading-tight font-medium text-foreground">{meta.name}</h4>
+            {providerStatus(prov)}
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">
-            {statusChip(prov)}
-            <button
-              type="button"
-              aria-expanded={connectingProvider === prov}
-              disabled={isBusy}
-              onClick={() => (connectingProvider === prov ? closeConnectPanel() : openConnectPanel(prov))}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-                isConnected
-                  ? "text-zinc-300 hover:text-zinc-100 border border-zinc-800 hover:border-zinc-700 hover:bg-zinc-900"
-                  : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs"
-              }`}
-            >
-              {connectingProvider === prov ? "Close" : isConnected ? "Update" : "Connect"}
-            </button>
-          </div>
+          <button
+            type="button"
+            aria-label={`${action} ${meta.name}`}
+            aria-expanded={isOpen}
+            aria-controls={isOpen ? `settings-provider-${prov}` : undefined}
+            disabled={isBusy}
+            onClick={() => (isOpen ? closeConnectPanel() : openConnectPanel(prov))}
+            className="cw-button cw-button-secondary min-w-16 text-xs"
+          >
+            {action}
+          </button>
         </div>
-
-        {connectingProvider === prov && renderConnectPanel(prov)}
-      </div>
+        {isOpen && renderConnectPanel(prov)}
+      </li>
     );
   };
 
@@ -349,117 +317,86 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
         event.preventDefault();
         onClose();
       }}
-      className="m-auto max-h-none w-[calc(100%-1.5rem)] max-w-3xl overflow-hidden rounded-xl border border-line bg-background p-0 text-foreground shadow-xl backdrop:bg-black/70"
+      className="cw-settings-dialog inset-0 m-auto overflow-hidden rounded-xl border border-line bg-background p-0 text-foreground shadow-xl backdrop:bg-black/70"
     >
-      <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col sm:max-h-[90dvh] sm:flex-row">
-        {/* Tab rail */}
-        <aside className="flex shrink-0 flex-col border-b border-line bg-panel sm:w-44 sm:border-r sm:border-b-0">
-          <div className="flex items-center justify-between px-4 py-3 sm:border-b sm:border-line">
-            <div className="flex items-center gap-2">
-              <span className="flex items-center justify-center w-7 h-7 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                <KeyRound className="w-4 h-4" />
-              </span>
-              <h2 id="settings-modal-title" className="text-sm font-semibold text-zinc-100">
-                Settings
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close settings"
-              className="p-1 rounded-md text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">
+        <header className="flex items-center justify-between border-b border-line bg-panel px-4 py-2.5 sm:px-5">
+          <h2 id="settings-modal-title" className="text-sm font-semibold text-foreground">Settings</h2>
+          <button type="button" onClick={onClose} aria-label="Close settings" className="cw-icon-button">
+            <X aria-hidden="true" size={16} />
+          </button>
+        </header>
 
-          <nav aria-label="Settings sections" className="grid grid-cols-3 gap-1 p-2 sm:flex sm:flex-col">
-            {settingsTabs.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                aria-pressed={tab === id}
-                className={`flex w-full items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-medium transition-colors cursor-pointer sm:justify-start sm:px-3 ${
-                  tab === id
-                    ? "bg-zinc-800 text-zinc-100"
-                    : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
-                }`}
-              >
-                <Icon className="hidden size-3.5 shrink-0 sm:block" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </nav>
-        </aside>
-
-        {/* Content */}
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          {tab === "account" ? (
-            <div className="p-5 sm:p-6 space-y-4">
-              <div>
-                <h3 className="text-sm font-semibold text-zinc-100">Account</h3>
-                <p className="text-xs text-zinc-400 mt-0.5">Your Cloud Worker profile and session.</p>
-              </div>
-
-              {currentUser && (
-                <div className="flex items-center gap-3 p-4 rounded-xl border border-zinc-800 bg-zinc-900/40">
-                  {currentUser.avatarUrl ? (
-                    /* eslint-disable-next-line @next/next/no-img-element */
-                    <img
-                      src={currentUser.avatarUrl}
-                      alt={currentUser.username}
-                      className="w-10 h-10 rounded-full border border-zinc-800 object-cover shrink-0"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center justify-center text-sm font-bold shrink-0">
-                      {currentUser.username[0]?.toUpperCase() || "U"}
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-zinc-100 truncate font-mono">{currentUser.username}</p>
-                    <p className="text-xs text-zinc-400 truncate">{currentUser.email}</p>
-                  </div>
-                </div>
-              )}
-
-              <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-                <p className="text-xs font-medium text-zinc-200">Session</p>
-                <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
-                  Signing out ends this browser session. Your connected providers and tasks stay intact.
-                </p>
+        <div className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)] sm:grid-cols-[10.75rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)]">
+          <nav aria-label="Settings sections" className="grid grid-cols-4 gap-1 border-b border-line bg-panel p-2 sm:flex sm:flex-col sm:border-r sm:border-b-0 sm:p-3">
+            {settingsTabs.map((id) => {
+              const { title, icon: Icon } = settingsSections[id];
+              return (
                 <button
+                  key={id}
                   type="button"
-                  onClick={handleSignOutClick}
-                  disabled={isSigningOut}
-                  className="mt-3 flex items-center gap-2 px-3.5 py-2 rounded-lg border border-rose-500/30 bg-rose-950/40 hover:bg-rose-900/40 text-rose-300 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50"
+                  onClick={() => setTab(id)}
+                  aria-pressed={tab === id}
+                  aria-controls="settings-content"
+                  className="cw-settings-nav"
                 >
-                  {isSigningOut ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogOut className="w-3.5 h-3.5" />}
-                  <span>{isSigningOut ? "Signing out..." : "Sign out"}</span>
+                  <Icon aria-hidden="true" size={15} strokeWidth={1.7} className="shrink-0" />
+                  <span>{title}</span>
                 </button>
+              );
+            })}
+          </nav>
+
+          <section id="settings-content" aria-labelledby="settings-section-title" className="flex min-h-0 min-w-0 flex-col">
+            <div className="min-h-24 shrink-0 border-b border-line px-4 pt-4 pb-3 sm:px-6 sm:pt-5 sm:pb-4">
+              <h3 id="settings-section-title" className="text-lg leading-tight font-semibold tracking-tight text-foreground">{section.title}</h3>
+              <p className="mt-1.5 max-w-[57ch] text-xs leading-relaxed text-zinc-400">{section.description}</p>
+            </div>
+
+            <div key={tab} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
+              <div className="px-4 py-4 sm:px-6 sm:py-5">
+                {tab === "account" && (
+                  <div className="cw-settings-list">
+                    <div className="flex items-center gap-3 p-4">
+                      {currentUser.avatarUrl ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img src={currentUser.avatarUrl} alt="" className="size-9 shrink-0 rounded-full object-cover" />
+                      ) : (
+                        <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full border border-line bg-elevated text-sm font-semibold text-accent">
+                          {currentUser.username[0]?.toUpperCase() || "U"}
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <h4 className="break-words text-sm font-medium text-foreground">{currentUser.username}</h4>
+                        <p className="mt-0.5 break-words text-xs text-zinc-400">{currentUser.email}</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                      <div className="min-w-0">
+                        <h4 className="text-sm font-medium text-foreground">Browser session</h4>
+                        <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">Your tasks and provider connections are saved when you sign out.</p>
+                      </div>
+                      <button type="button" onClick={handleSignOutClick} disabled={isSigningOut} className="cw-button cw-button-secondary text-xs">
+                        {isSigningOut ? "Signing out…" : "Sign out"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {tab === "repositories" && (
+                  <RepositorySettings userId={currentUser.id} onRepositoriesChange={onRepositoriesChange} />
+                )}
+                {tab === "provider" && (
+                  <div className="space-y-4">
+                    {successMsg && <p role="status" className="rounded-lg border border-line bg-panel p-3 text-xs text-accent">{successMsg}</p>}
+                    <ul aria-label="Model providers" className="cw-settings-list">
+                      {(["codex", "claude", "opencode"] satisfies ConnectedProvider[]).map(providerRow)}
+                    </ul>
+                  </div>
+                )}
+                {tab === "skills" && <SkillSettings />}
               </div>
             </div>
-          ) : tab === "repositories" ? (
-            <RepositorySettings userId={currentUser.id} onRepositoriesChange={onRepositoriesChange} />
-          ) : (
-            <div className="p-5 sm:p-6 space-y-4">
-              <div>
-                <h3 className="text-sm font-semibold text-zinc-100">Provider</h3>
-                <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                  Connect an account here, then choose its models when you start a task.
-                </p>
-              </div>
-
-              {successMsg && (
-                <div role="status" className="flex items-center gap-2 p-3 rounded-lg bg-blue-950/40 border border-blue-900/60 text-blue-300 text-xs">
-                  <Check className="w-4 h-4 shrink-0" />
-                  <span>{successMsg}</span>
-                </div>
-              )}
-
-              <div className="space-y-3">{providerRow("codex")}{providerRow("claude")}{providerRow("opencode")}</div>
-            </div>
-          )}
+          </section>
         </div>
       </div>
     </dialog>

@@ -4,6 +4,7 @@ import postgres from "postgres";
 import { eq, desc, asc, inArray, and, or } from "drizzle-orm";
 import {
   users,
+  skillLibraries,
   tasks,
   taskLogs,
   authSessions,
@@ -19,10 +20,16 @@ import { ensureDatabaseSchema } from "./ensure-schema.ts";
 export interface TaskRecord extends Task {
   diff?: string;
   userId?: string;
+  skillRevision?: string;
 }
 
+type LibraryRecord = Omit<typeof skillLibraries.$inferSelect, "userId">;
+
 export interface TaskRepository {
-  createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string): Promise<TaskRecord>;
+  getSkillRevision(userId: string): Promise<string | null>;
+  getSkillLibrary(userId: string): Promise<LibraryRecord | null>;
+  saveSkillLibrary(userId: string, previous: string | null, library: LibraryRecord): Promise<boolean>;
+  createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string, skillRevision?: string): Promise<TaskRecord>;
   getTask(id: string): Promise<TaskRecord | null>;
   listTasks(limit?: number, userId?: string): Promise<TaskRecord[]>;
   listActiveTasks(limit?: number, userId?: string): Promise<TaskRecord[]>;
@@ -77,6 +84,7 @@ function mapRowToTask(row: TaskRow): TaskRecord {
     prompt: row.prompt,
     model: row.model,
     reasoningEffort: (row.reasoningEffort as ReasoningEffort) ?? undefined,
+    skillRevision: row.skillRevision ?? undefined,
     workingBranch: row.workingBranch,
     currentTurn: row.currentTurn ?? undefined,
     queuedPrompt: row.queuedPrompt ?? undefined,
@@ -121,7 +129,28 @@ export class DrizzleTaskRepository implements TaskRepository {
     this.db = drizzle(this.client);
   }
 
-  async createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string): Promise<TaskRecord> {
+  async getSkillRevision(userId: string) {
+    const [row] = await this.db.select({ revision: skillLibraries.revision }).from(skillLibraries)
+      .where(eq(skillLibraries.userId, userId));
+    return row?.revision ?? null;
+  }
+
+  async getSkillLibrary(userId: string) {
+    const [row] = await this.db.select().from(skillLibraries).where(eq(skillLibraries.userId, userId));
+    return row ?? null;
+  }
+
+  async saveSkillLibrary(userId: string, previous: string | null, library: LibraryRecord) {
+    const fields = { revision: skillLibraries.revision };
+    const changed = previous === null
+      ? await this.db.insert(skillLibraries).values({ userId, ...library }).onConflictDoNothing().returning(fields)
+      : await this.db.update(skillLibraries).set(library).where(and(
+          eq(skillLibraries.userId, userId), eq(skillLibraries.revision, previous),
+        )).returning(fields);
+    return changed.length === 1;
+  }
+
+  async createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string, skillRevision?: string): Promise<TaskRecord> {
     const now = new Date();
     const inserted = await this.db
       .insert(tasks)
@@ -137,6 +166,7 @@ export class DrizzleTaskRepository implements TaskRepository {
         prompt: input.prompt,
         model: input.model,
         reasoningEffort: input.reasoningEffort ?? null,
+        skillRevision,
         workingBranch,
         createdAt: now,
         updatedAt: now,
@@ -549,8 +579,23 @@ export class MemoryTaskRepository implements TaskRepository {
   private readonly installations = new Map<number, GitHubInstallation>();
   private readonly userInstallations = new Map<string, Set<number>>();
   private readonly users = new Map<string, User>();
+  private readonly libraries = new Map<string, LibraryRecord>();
 
-  async createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string): Promise<TaskRecord> {
+  async getSkillRevision(userId: string) {
+    return this.libraries.get(userId)?.revision ?? null;
+  }
+
+  async getSkillLibrary(userId: string) {
+    return this.libraries.get(userId) ?? null;
+  }
+
+  async saveSkillLibrary(userId: string, previous: string | null, library: LibraryRecord) {
+    if ((this.libraries.get(userId)?.revision ?? null) !== previous) return false;
+    this.libraries.set(userId, library);
+    return true;
+  }
+
+  async createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string, skillRevision?: string): Promise<TaskRecord> {
     const now = new Date().toISOString();
     const task: TaskRecord = {
       id,
@@ -560,6 +605,7 @@ export class MemoryTaskRepository implements TaskRepository {
       prompt: input.prompt,
       model: input.model,
       reasoningEffort: input.reasoningEffort,
+      skillRevision,
       workingBranch,
       createdAt: now,
       updatedAt: now,

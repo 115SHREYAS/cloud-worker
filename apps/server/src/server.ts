@@ -41,6 +41,7 @@ import { openCodeAccess, parseOpenCodeSession } from "./auth/opencode-session.ts
 import { CLAUDE_PROXY_PATH, type ClaudeInferenceProxy } from "./auth/claude-inference-proxy.ts";
 import { OPENCODE_PROXY_PATH, type OpenCodeInferenceProxy } from "./auth/opencode-inference-proxy.ts";
 import type { TaskWorker } from "./queue/task-worker.ts";
+import { handleSkills } from "./skills.ts";
 
 export interface ServerOptions {
   port?: number;
@@ -156,6 +157,7 @@ export function createServer(options: ServerOptions) {
   }
 
   const loginLimiter = new RateLimiter({ windowMs: 15 * 60_000, maxRequests: 5 });
+  const skillLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
   const server = Bun.serve({
     port,
     async fetch(req: Request, server): Promise<Response> {
@@ -197,6 +199,14 @@ export function createServer(options: ServerOptions) {
             },
             { headers: CORS_HEADERS },
           );
+        }
+
+        if (path === "/api/skills" && (method === "GET" || method === "POST")) {
+          if (!session) return unauthorized(CORS_HEADERS);
+          if (!skillLimiter.check(session.sub).allowed) {
+            return Response.json({ error: "Too many skill requests. Try again in a minute." }, { status: 429, headers: CORS_HEADERS });
+          }
+          return await handleSkills(req, repo, session.sub, CORS_HEADERS);
         }
 
         // List tasks (session user's tasks only)
@@ -275,7 +285,11 @@ export function createServer(options: ServerOptions) {
             }
           }
 
-          const task = await repo.createTask(taskId, input, workingBranch, session.sub);
+          // Only authenticated task submissions opt into personal skills. Webhooks
+          // bypass this route, and no client can supply another account's revision.
+          const skillRevision = resolveTaskProvider(input.model) === "opencode"
+            ? undefined : await repo.getSkillRevision(session.sub) ?? undefined;
+          const task = await repo.createTask(taskId, input, workingBranch, session.sub, skillRevision);
           await queue.enqueue(taskId);
 
           return Response.json({ task }, { status: 201, headers: CORS_HEADERS });

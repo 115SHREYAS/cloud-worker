@@ -1,4 +1,5 @@
 import { pgTable, text, integer, real, timestamp, jsonb, boolean } from "drizzle-orm/pg-core";
+import type { EncryptedPayload } from "../security/crypto.ts";
 
 export const users = pgTable("users", {
   id: text("id").primaryKey(),
@@ -13,6 +14,12 @@ export const users = pgTable("users", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const skillLibraries = pgTable("skill_libraries", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  revision: text("revision").notNull(),
+  payload: jsonb("payload").$type<EncryptedPayload>().notNull(),
+});
+
 export const tasks = pgTable("tasks", {
   id: text("id").primaryKey(),
   userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
@@ -25,6 +32,7 @@ export const tasks = pgTable("tasks", {
   prompt: text("prompt").notNull(),
   model: text("model").notNull().default("codex"),
   reasoningEffort: text("reasoning_effort"),
+  skillRevision: text("skill_revision"),
   workingBranch: text("working_branch").notNull(),
   currentTurn: integer("current_turn"),
   queuedPrompt: text("queued_prompt"),

@@ -474,6 +474,7 @@ export class AgentSession {
       CW_CONTINUE: isContinue ? "1" : "0",
       CW_CWD: this.config.cwd ?? "/workspace",
       CODEX_HOME: "/home/user/.codex",
+      HOME: "/home/user",
     };
 
     if ((this.config.provider === undefined || this.config.provider === "codex") && this.config.apiKey) {
@@ -512,6 +513,7 @@ export class AgentSession {
       CW_CONTINUE: isContinue ? "1" : "0",
       CW_CWD: this.config.cwd ?? "/workspace",
       CW_SDK_VERSION: CLAUDE_SDK_VERSION,
+      CW_PERSONAL_SKILLS: this.config.hasPersonalSkills ? "1" : "0",
       ...this.buildClaudeEnvironment(),
     };
 
@@ -638,6 +640,7 @@ export class AgentSession {
 
     if (provider === "codex") {
       env.CODEX_HOME = "/home/user/.codex";
+      env.HOME = "/home/user";
     }
 
     if ((this.config.provider === undefined || this.config.provider === "codex") && provider === "codex" && this.config.apiKey) {
@@ -670,7 +673,7 @@ export class AgentSession {
       Object.assign(env, this.buildClaudeEnvironment());
       const flags = [
         "--dangerously-skip-permissions",
-        "--setting-sources ''",
+        this.config.hasPersonalSkills ? "--setting-sources user" : "--setting-sources ''",
         "--strict-mcp-config",
         `--settings '{"disableAllHooks":true}'`,
       ];

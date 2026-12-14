@@ -1,4 +1,5 @@
 export * from "./task";
+export * from "./skills";
 export * from "./events";
 export * from "./sandbox";
 export * from "./tools";

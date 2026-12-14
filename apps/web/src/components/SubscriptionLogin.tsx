@@ -95,6 +95,21 @@ export function SubscriptionLogin({ provider, onConnected, disabled }: {
   return (
     <div className="space-y-3 text-xs text-zinc-300">
       <p className="leading-relaxed text-zinc-400">{meta.instructions}</p>
+      {provider === "codex" && (
+        <p className="rounded-md border border-line bg-panel px-3 py-2.5 leading-relaxed text-zinc-300">
+          Before signing in, enable <strong className="font-medium text-foreground">device code sign-in for Codex, Excel, PowerPoint, and Word</strong>
+          {" in "}
+          <a
+            href="https://chatgpt.com/#settings/Security"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent underline underline-offset-2"
+          >
+            ChatGPT Security Settings
+          </a>
+          . If you already started signing in, cancel and try again.
+        </p>
+      )}
       {!pending ? (
         <button type="button" className="cw-button cw-button-primary" onClick={start} disabled={disabled}>
           {meta.signIn}

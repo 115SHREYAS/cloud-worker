@@ -116,7 +116,9 @@ async function main() {
     allowDangerouslySkipPermissions: true,
     persistSession: true,
     systemPrompt: { type: "preset", preset: "claude_code" },
-    settingSources: [],
+    ...(process.env.CW_PERSONAL_SKILLS === "1"
+      ? { settingSources: ["user"], skills: "all" }
+      : { settingSources: [] }),
     strictMcpConfig: true,
     settings: { disableAllHooks: true },
   };

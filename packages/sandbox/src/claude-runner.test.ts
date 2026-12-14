@@ -149,6 +149,10 @@ describe("Claude Runner Setup & Protocol Integration (@cloud-worker/sandbox)", (
         const id = "203b32a3-3a20-440f-8591-1674d21d740b";
         export const getSessionInfo = async (sessionId) => sessionId === id ? { sessionId } : undefined;
         export function query({ prompt, options }) {
+          const expected = process.env.CW_PERSONAL_SKILLS === "1" ? ["user"] : [];
+          if (JSON.stringify(options.settingSources) !== JSON.stringify(expected) ||
+              (expected.length && options.skills !== "all") ||
+              !options.strictMcpConfig || !options.settings.disableAllHooks) throw new Error("Unexpected skill settings");
           const stream = (async function* () {
             yield { type: "system", subtype: "init", session_id: id };
             if (prompt === "fail") {
@@ -178,6 +182,7 @@ describe("Claude Runner Setup & Protocol Integration (@cloud-worker/sandbox)", (
             CW_PROMPT_FILE: promptFile,
             CW_SESSION_FILE: join(directory, "session"),
             CW_CONTINUE: isContinue ? "1" : "0",
+            CW_PERSONAL_SKILLS: prompt === "fail" ? "0" : "1",
           },
         });
         return {

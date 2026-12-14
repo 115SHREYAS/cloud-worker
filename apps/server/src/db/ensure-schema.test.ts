@@ -3,6 +3,7 @@ import { getTableConfig } from "drizzle-orm/pg-core";
 import type postgres from "postgres";
 import {
   users,
+  skillLibraries,
   tasks,
   taskLogs,
   authSessions,
@@ -14,6 +15,7 @@ import { SCHEMA_STATEMENTS, ensureDatabaseSchema } from "./ensure-schema.ts";
 describe("ensureDatabaseSchema", () => {
   const schemaTables = [
     users,
+    skillLibraries,
     githubInstallations,
     tasks,
     taskLogs,

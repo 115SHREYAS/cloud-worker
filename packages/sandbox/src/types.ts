@@ -65,6 +65,7 @@ export type AgentAuthentication =
   | { provider: "claude"; nativeLogin: true };
 
 export type AgentSessionConfig = AgentAuthentication & {
+  hasPersonalSkills?: boolean;
   model?: string;
   reasoningEffort?: "none" | "low" | "medium" | "high";
   githubToken?: string;
