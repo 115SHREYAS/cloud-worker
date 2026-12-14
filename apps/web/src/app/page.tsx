@@ -124,7 +124,7 @@ export default function DashboardPage() {
           }
 
           const section = returnUrl.searchParams.get("settings");
-          if (section === "repositories" || section === "provider") {
+          if (section === "repositories" || section === "provider" || section === "mcp" || section === "skills") {
             setSettingsTab(section);
             returnUrl.searchParams.delete("settings");
           }

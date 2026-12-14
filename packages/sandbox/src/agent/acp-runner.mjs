@@ -128,7 +128,9 @@ export async function runAcp({
   try {
     const capabilities = await request("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "cloud-worker", title: "Cloud Worker", version: "0.1.0" } });
     if (capabilities?.protocolVersion !== 1) throw new Error(name + " ACP protocol version is unsupported.");
-    const sessionConfig = { cwd, mcpServers: [] };
+    const configs = process.env.CW_MCP_CONFIG ? JSON.parse(process.env.CW_MCP_CONFIG).mcpServers : {};
+    const mcpServers = Object.entries(configs).map(([name, { url }]) => ({ name, type: "http", url, headers: [] }));
+    const sessionConfig = { cwd, mcpServers };
     let session;
     if (continued) {
       try { activeSession = readFileSync(sessionPath, "utf8").trim(); } catch {}

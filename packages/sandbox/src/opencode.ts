@@ -15,7 +15,12 @@ const VERSION = "2.4.5";
 const RELEASE_URL = `https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-${VERSION}.tgz`;
 const RELEASE_SHA512 = "Y5N2G9CK3OyyNA32y4kI/zuQytLAeOJAWBJB/GGJVtSz7cZ1w2HM+mRd1GKuU51+8tQUrhLEmq96uaCfJF0mMQ==";
 
-export async function prepareOpenCode(sandbox: SandboxManager, proxyBaseUrl: string, model: string = OPENCODE_GO_MODEL): Promise<void> {
+export async function prepareOpenCode(
+  sandbox: SandboxManager, proxyBaseUrl: string, model: string = OPENCODE_GO_MODEL,
+  servers: { name: string; allowedTools: string[] }[] = [],
+): Promise<void> {
+  const tools = servers.flatMap(({ name, allowedTools }) => allowedTools.map((tool) =>
+    name + "_" + tool.replace(/[^a-zA-Z0-9_-]/g, "_")));
   const config = {
     model: openCodeRuntimeModel(model),
     update: "disable",
@@ -30,11 +35,12 @@ export async function prepareOpenCode(sandbox: SandboxManager, proxyBaseUrl: str
     },
     permissions: [
       { action: "*", resource: "*", effect: "deny" },
-      ...["read", "edit", "glob", "grep", "shell"].map((action) => ({ action, resource: "*", effect: "allow" })),
+      ...["read", "edit", "glob", "grep", "shell", ...tools].map((action) => ({ action, resource: "*", effect: "allow" })),
     ],
     policies: [
       { action: "plugin.use", resource: "*", effect: "deny" },
       { action: "mcp.use", resource: "*", effect: "deny" },
+      ...servers.map(({ name }) => ({ action: "mcp.use", resource: name, effect: "allow" })),
       { action: "skill.use", resource: "*", effect: "deny" },
       { action: "integration.connect", resource: "*", effect: "deny" },
       { action: "integration.use", resource: "*", effect: "deny" },
@@ -42,7 +48,7 @@ export async function prepareOpenCode(sandbox: SandboxManager, proxyBaseUrl: str
       { action: "provider.use", resource: "*", effect: "deny" },
       { action: "provider.use", resource: PROXY_PROVIDER, effect: "allow" },
       { action: "tool.use", resource: "*", effect: "deny" },
-      ...["read:*", "edit:*", "glob:*", "grep:*", "shell:*"].map((resource) => ({
+      ...["read:*", "edit:*", "glob:*", "grep:*", "shell:*", ...tools.map((tool) => tool + ":*")].map((resource) => ({
         action: "tool.use", resource, effect: "allow",
       })),
     ],

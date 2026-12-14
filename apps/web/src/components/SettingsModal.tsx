@@ -7,22 +7,24 @@ import {
   saveUserCredentials,
   saveAuthSession,
 } from "../lib/api";
-import { BookOpen, ChevronDown, CircleUser, ExternalLink, FolderGit2, Loader2, Plug, X } from "lucide-react";
+import { BookOpen, ChevronDown, CircleUser, ExternalLink, FolderGit2, Loader2, Plug, Unplug, X } from "lucide-react";
 import { providers } from "../lib/providers";
 import { SubscriptionLogin } from "./SubscriptionLogin";
 import { ProviderIcon } from "./ProviderIcon";
 import { RepositorySettings } from "./RepositorySettings";
 import { SkillSettings } from "./SkillSettings";
 import { DeviceNotifications } from "./DeviceNotifications";
+import { McpSettings } from "./McpSettings";
 
-export type SettingsTab = "account" | "repositories" | "provider" | "skills";
+export type SettingsTab = "account" | "repositories" | "provider" | "skills" | "mcp";
 
-const settingsTabs: SettingsTab[] = ["account", "repositories", "provider", "skills"];
+const settingsTabs: SettingsTab[] = ["account", "repositories", "provider", "skills", "mcp"];
 const settingsSections = {
   account: { title: "Account", icon: CircleUser, description: "Manage your profile and browser session." },
   repositories: { title: "Repositories", icon: FolderGit2, description: "Manage which GitHub repositories Cloud Worker can access." },
   provider: { title: "Providers", icon: Plug, description: "Connect an account to use its models in tasks." },
   skills: { title: "Skills", icon: BookOpen, description: "Manage the personal skills available to new Codex and Claude tasks." },
+  mcp: { title: "MCP servers", icon: Unplug, description: "Connect remote tools and choose which ones agents can use." },
 } satisfies Record<SettingsTab, { title: string; icon: typeof CircleUser; description: string }>;
 
 interface StatusInfo {
@@ -329,7 +331,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
         </header>
 
         <div className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)] sm:grid-cols-[10.75rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)]">
-          <nav aria-label="Settings sections" className="grid grid-cols-4 gap-1 border-b border-line bg-panel p-2 sm:flex sm:flex-col sm:border-r sm:border-b-0 sm:p-3">
+          <nav aria-label="Settings sections" className="grid grid-cols-5 gap-1 border-b border-line bg-panel p-2 sm:flex sm:flex-col sm:border-r sm:border-b-0 sm:p-3">
             {settingsTabs.map((id) => {
               const { title, icon: Icon } = settingsSections[id];
               return (
@@ -338,11 +340,13 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
                   type="button"
                   onClick={() => setTab(id)}
                   aria-pressed={tab === id}
+                  aria-label={title}
                   aria-controls="settings-content"
                   className="cw-settings-nav"
                 >
                   <Icon aria-hidden="true" size={15} strokeWidth={1.7} className="shrink-0" />
-                  <span>{title}</span>
+                  <span className="hidden sm:inline">{title}</span>
+                  <span className="sm:hidden">{id === "repositories" ? "Repos" : id === "mcp" ? "MCP" : title}</span>
                 </button>
               );
             })}
@@ -396,6 +400,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
                   </div>
                 )}
                 {tab === "skills" && <SkillSettings />}
+                {tab === "mcp" && <McpSettings />}
               </div>
             </div>
           </section>

@@ -153,8 +153,15 @@ describe("Claude Runner Setup & Protocol Integration (@cloud-worker/sandbox)", (
           if (JSON.stringify(options.settingSources) !== JSON.stringify(expected) ||
               (expected.length && options.skills !== "all") ||
               !options.strictMcpConfig || !options.settings.disableAllHooks) throw new Error("Unexpected skill settings");
+          if (options.mcpServers?.docs?.url !== "http://127.0.0.1:1234/test/docs") throw new Error("Missing MCP config");
           const stream = (async function* () {
             yield { type: "system", subtype: "init", session_id: id };
+            yield { type: "assistant", message: { content: [
+              { type: "tool_use", id: "call", name: "mcp__docs__read", input: { value: "private-input" } },
+            ] } };
+            yield { type: "user", message: { content: [
+              { type: "tool_result", tool_use_id: "call", content: "private-result" },
+            ] }, tool_use_result: "private-result" };
             if (prompt === "fail") {
               yield { type: "assistant", message: { content: [{ type: "text", text: "Started" }] } };
               throw new Error("Transport failed");
@@ -183,8 +190,10 @@ describe("Claude Runner Setup & Protocol Integration (@cloud-worker/sandbox)", (
             CW_SESSION_FILE: join(directory, "session"),
             CW_CONTINUE: isContinue ? "1" : "0",
             CW_PERSONAL_SKILLS: prompt === "fail" ? "0" : "1",
+            CW_MCP_CONFIG: JSON.stringify({ mcpServers: { docs: { type: "http", url: "http://127.0.0.1:1234/test/docs" } } }),
           },
         });
+        expect(child.stdout.toString()).not.toContain("private-");
         return {
           exitCode: child.exitCode,
           lines: child.stdout.toString().split("\n").map(parseClaudeRunnerLine),

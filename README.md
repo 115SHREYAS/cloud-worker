@@ -5,6 +5,7 @@
   <a href="#run-your-first-task">First task</a> &nbsp;·&nbsp;
   <a href="#providers">Providers</a> &nbsp;·&nbsp;
   <a href="#personal-skills">Skills</a> &nbsp;·&nbsp;
+  <a href="#mcp-servers">MCP servers</a> &nbsp;·&nbsp;
   <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
   <a href="#development">Development</a>
 </p>
@@ -82,6 +83,17 @@ Try `$review-tests Check this patch` with Codex or `/review-tests Check this pat
 - **Scope.** Enabled skills are available to new Codex and Claude tasks submitted through the dashboard or task API. OpenCode and GitHub webhook tasks skip personal skills. Warm follow-ups keep the installed files. If a saved library changes before a queued task loads it, restart that task to use the new version.
 - **Privacy.** Only import files you trust and remove secrets first. Every enabled file is accessible to the agent and processes in the task VM. Scripts can run there. Files live outside the git checkout under `/home/user/.codex/skills` or `/home/user/.claude/skills`. The server encrypts each account’s library with `ENCRYPTION_KEY`. In-memory development libraries disappear on restart.
 - **Limits.** Each account can store 64 skills, 256 files and 4 MiB in total, with at most 1 MiB per file. The importer skips hidden files, dependency folders and Python caches. It reads the selected folder once and never watches your computer.
+
+## MCP servers
+
+Open **Settings → MCP servers → Add server**, or choose **Try Context7** to try a public documentation server. Enter a public HTTPS Streamable HTTP endpoint, choose authentication, then click **Test connection**. Review the tools, select the ones you trust and click **Save server**. Agents can invoke the selected tools without further confirmation. Calls can share repository data or change external services.
+
+**Import** reads Claude or OpenCode JSON and Codex TOML locally. Review each endpoint and re-enter any credential. The browser sends only the settings you explicitly test or save. Supported authentication options are no authentication, bearer tokens, `X-API-Key` and `CONTEXT7_API_KEY`. Local commands, legacy SSE endpoints, OAuth flows, custom ports and URL query parameters are unsupported.
+
+- Cloud Worker stores up to 12 servers per account in the encrypted PostgreSQL `mcp_libraries` table. Keep `ENCRYPTION_KEY` stable across restarts. In-memory development settings survive VM replacement and disappear when the server restarts.
+- New Codex, Claude and OpenCode tasks start with enabled servers selected. Click a server in the composer to exclude it. API clients can omit `mcpServers` for the defaults, send an empty array for no access, or send selected `{ id, version }` pairs from `GET /api/mcp`. GitHub webhook tasks receive no personal servers.
+- Each turn connects through a temporary VM relay. Upstream credentials stay on the control plane. Only the selected tools are visible, and a new tool requires fresh approval. Editing, disabling or removing a server blocks subsequent calls from existing tasks. An in-flight call may still finish.
+- If a server is unavailable, the task can continue without it. The timeline shows connection status and tool names. Agents can use tool results in their responses.
 
 ## Providers
 

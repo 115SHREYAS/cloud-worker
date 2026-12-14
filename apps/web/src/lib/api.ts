@@ -1,4 +1,5 @@
 import { ProviderAuthFlowSchema, SkillListSchema, type ProviderAuthFlow, type SkillChange } from "@cloud-worker/shared";
+import { McpLibrarySchema, McpDiscoverySchema, type McpChange, type McpDiscovery, type McpLibrary } from "@cloud-worker/shared";
 import type {
   CreateTaskInput,
   Task,
@@ -32,6 +33,22 @@ export async function updateDevicePush(input: DevicePushRequest): Promise<boolea
   const result = await res.json().catch(() => null);
   if (!res.ok) throw new Error(result?.error || "Could not update notifications on this device.");
   return result.enabled;
+}
+
+export function mcpLibrary(change: Extract<McpChange, { action: "test" }>): Promise<McpDiscovery>;
+export function mcpLibrary(change?: Exclude<McpChange, { action: "test" }>): Promise<McpLibrary>;
+export async function mcpLibrary(change?: McpChange) {
+  const response = await fetch(`${API_BASE}/api/mcp`, {
+    method: change ? "POST" : "GET",
+    signal: AbortSignal.timeout(change ? 30_000 : 10_000),
+    credentials: "include",
+    cache: "no-store",
+    headers: change ? { "Content-Type": "application/json" } : undefined,
+    body: change ? JSON.stringify(change) : undefined,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error || "Could not access your MCP servers.");
+  return change?.action === "test" ? McpDiscoverySchema.parse(data) : McpLibrarySchema.parse(data);
 }
 
 export async function skillLibrary(change?: SkillChange) {
