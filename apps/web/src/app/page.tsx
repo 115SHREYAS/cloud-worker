@@ -207,9 +207,6 @@ export default function DashboardPage() {
       const newTask = await createTask(input);
       setTasks((prev) => [newTask, ...prev]);
       selectTask(newTask.id);
-    } catch (err) {
-      console.error("Failed to create task:", err);
-      alert(err instanceof Error ? err.message : "Failed to create task");
     } finally {
       setIsSubmittingTask(false);
     }

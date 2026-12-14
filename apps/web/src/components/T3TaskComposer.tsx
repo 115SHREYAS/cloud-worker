@@ -16,6 +16,7 @@ import {
   fetchGitHubBranches,
   fetchAvailableModels,
   mcpLibrary,
+  McpSelectionChangedError,
   type GitHubBranch,
 } from "../lib/api";
 import {
@@ -86,6 +87,7 @@ export function T3TaskComposer({
   const [servers, setServers] = useState<McpServer[] | null>(null);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [mcpUnavailable, setMcpUnavailable] = useState(false);
+  const [mcpConflicts, setMcpConflicts] = useState(0);
 
   useEffect(() => {
     if (settingsOpen) return;
@@ -100,7 +102,7 @@ export function T3TaskComposer({
       setMcpUnavailable(true);
     });
     return () => { active = false; };
-  }, [settingsOpen]);
+  }, [settingsOpen, mcpConflicts]);
 
   const [harness, setHarness] = useState(() => resolveTaskProvider(defaultModel));
   const [selectedModelId, setSelectedModelId] = useState(() => resolveClaudeModel(defaultModel));
@@ -286,6 +288,13 @@ export function T3TaskComposer({
       mcpServers: servers.filter(({ id }) => !excluded.includes(id)).map(({ id, version }) => ({ id, version })),
       model: selectedModelObj.id,
       reasoningEffort: selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
+    }).catch((err: unknown) => {
+      if (err instanceof McpSelectionChangedError) {
+        setServers(null);
+        setMcpConflicts((count) => count + 1);
+      } else {
+        alert(err instanceof Error ? err.message : "Failed to create task");
+      }
     });
   };
 
@@ -556,6 +565,11 @@ export function T3TaskComposer({
             className="block w-full resize-none bg-transparent text-sm leading-relaxed text-zinc-100 placeholder-zinc-500 focus:outline-hidden sm:text-base"
           />
 
+          {mcpConflicts > 0 && !mcpUnavailable && (
+            <p role="status" className="mb-2 text-xs text-amber-300">
+              {servers ? "Your MCP servers changed. Review the selection before submitting again." : "Refreshing MCP servers…"}
+            </p>
+          )}
           {servers && servers.length > 0 && (
             <div role="group" aria-label="MCP servers for this task" className="mb-3 flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
               <span className="mr-1">MCP</span>

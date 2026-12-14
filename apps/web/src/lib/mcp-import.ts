@@ -23,8 +23,8 @@ export function importMcpConnections(source: string, toml: boolean) {
       skipped++;
       continue;
     }
-    const headers = server.headers ?? server.http_headers ?? server.env_http_headers;
-    const keys = record(headers) ? Object.keys(headers).map((key) => key.toLowerCase()) : [];
+    const keys = [server.headers, server.http_headers, server.env_http_headers]
+      .filter(record).flatMap((headers) => Object.keys(headers)).map((key) => key.toLowerCase());
     const auth = keys.includes("context7_api_key") ? "context7_api_key" : keys.includes("x-api-key") ? "x-api-key"
       : keys.includes("authorization") || server.bearer_token_env_var ? "bearer" : "none";
     const connection = McpConnectionSchema.safeParse({ name: name.toLowerCase(), url: server.url ?? server.serverUrl, auth });

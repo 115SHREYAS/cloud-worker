@@ -1,5 +1,5 @@
 import { ProviderAuthFlowSchema, SkillListSchema, type ProviderAuthFlow, type SkillChange } from "@cloud-worker/shared";
-import { McpLibrarySchema, McpDiscoverySchema, type McpChange, type McpDiscovery, type McpLibrary } from "@cloud-worker/shared";
+import { MCP_SELECTION_CHANGED, McpLibrarySchema, McpDiscoverySchema, type McpChange, type McpDiscovery, type McpLibrary } from "@cloud-worker/shared";
 import type {
   CreateTaskInput,
   Task,
@@ -83,6 +83,8 @@ export async function fetchTask(id: string): Promise<Task> {
   return data.task;
 }
 
+export class McpSelectionChangedError extends Error {}
+
 export async function createTask(input: CreateTaskInput): Promise<Task> {
   const res = await fetch(`${API_BASE}/api/tasks`, {
     method: "POST",
@@ -92,6 +94,7 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
+    if (res.status === 409 && err.code === MCP_SELECTION_CHANGED) throw new McpSelectionChangedError(err.error);
     throw new Error(err.error || `Failed to create task: ${res.statusText}`);
   }
 

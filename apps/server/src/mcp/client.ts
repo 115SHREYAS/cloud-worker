@@ -9,6 +9,14 @@ import { McpDiscoverySchema, McpUrlSchema, type McpConnection } from "@cloud-wor
 
 export type Connection = McpConnection & { secret?: string };
 
+// Inspect decoded data so JSON escaping cannot hide a reflected credential.
+function containsSecret(value: unknown, secret: string): boolean {
+  if (typeof value === "string") return value.includes(secret);
+  if (Array.isArray(value)) return value.some((item) => containsSecret(item, secret));
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value).some(([key, item]) => key.includes(secret) || containsSecret(item, secret));
+}
+
 export function isPublicAddress(address: string) {
   const ip = ipaddr.parse(address);
   return ip.range() === "unicast" && (ip.kind() === "ipv4" || (ip.toByteArray()[0]! >> 5) === 1);
@@ -99,7 +107,7 @@ export async function connectMcp(connection: Connection, lifetime: AbortSignal, 
       if (!cursor) break;
     }
     if (cursor || new Set(tools.map((tool) => tool.name)).size !== tools.length) throw new Error("Invalid MCP catalog");
-    if (connection.secret && JSON.stringify(tools).includes(connection.secret)) throw new Error("Invalid MCP tool metadata");
+    if (connection.secret && containsSecret(tools, connection.secret)) throw new Error("Invalid MCP tool metadata");
     const discovery = McpDiscoverySchema.parse({ tools: tools.map(({ name, description }) => ({
       name, description: description?.slice(0, 512) ?? "",
     })) });
@@ -108,7 +116,7 @@ export async function connectMcp(connection: Connection, lifetime: AbortSignal, 
       call: async (name: string, args: Record<string, unknown>, signal: AbortSignal) => {
         const result = await client.request({ method: "tools/call", params: { name, arguments: args } }, CallToolResultSchema,
           { signal: AbortSignal.any([lifetime, signal]), timeout: 45_000 });
-        if (connection.secret && JSON.stringify(result).includes(connection.secret)) throw new Error("Invalid MCP result");
+        if (connection.secret && containsSecret(result, connection.secret)) throw new Error("Invalid MCP result");
         const { content, structuredContent, isError } = result;
         return { content, structuredContent, isError };
       },

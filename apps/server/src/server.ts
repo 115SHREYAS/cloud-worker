@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   CreateTaskInputSchema,
+  MCP_SELECTION_CHANGED,
   ClaudeApiKeySchema,
   resolveTaskProvider,
   OpenCodeGoKeySchema,
@@ -328,7 +329,7 @@ export function createServer(options: ServerOptions) {
             ? undefined : await repo.getSkillRevision(session.sub) ?? undefined;
           const mcpServers = await resolveGrants(repo, session.sub, input.mcpServers);
           if (!mcpServers) {
-            return Response.json({ error: "Your MCP servers changed. Review your selection and try again." },
+            return Response.json({ code: MCP_SELECTION_CHANGED, error: "Your MCP servers changed. Review your selection and try again." },
               { status: 409, headers: CORS_HEADERS });
           }
           const task = await repo.createTask(taskId, { ...input, mcpServers }, workingBranch, session.sub, skillRevision);

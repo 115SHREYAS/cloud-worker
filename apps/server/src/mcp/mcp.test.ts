@@ -10,14 +10,14 @@ import { connectMcp, isPublicAddress, type Connection } from "./client.ts";
 import { handleMcp, resolveGrants, selectedServers } from "./library.ts";
 import { withMcpTurn } from "./turn.ts";
 
-const secret = "fixture-credential";
+const secret = "fixture\\credential";
 const save = {
   action: "save", revision: null, name: "docs", url: "https://example.com/mcp",
   enabled: true, auth: "bearer", secret, allowedTools: ["read"],
 };
 const input = { prompt: "Check docs", repo: { owner: "abc", repo: "project", branch: "main" }, model: "codex" };
 
-function fixture() {
+function fixture(description = "") {
   const repo = new MemoryTaskRepository();
   const calls: string[] = [];
   const connect = async (connection: Connection, signal: AbortSignal) => {
@@ -32,7 +32,7 @@ function fixture() {
         protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "demo", version: "1" },
       } });
       if (method === "tools/list") {
-        const tool = { name: params.cursor ? "write" : "read", inputSchema: { type: "object" } };
+        const tool = { name: params.cursor ? "write" : "read", description, inputSchema: { type: "object" } };
         const result = { tools: [tool], nextCursor: params.cursor ? undefined : "next" };
         return new Response("event: message\ndata: " + JSON.stringify({ id, jsonrpc: "2.0", result }) + "\n\n",
           { headers: { "Content-Type": "text/event-stream" } });
@@ -49,6 +49,18 @@ function fixture() {
   }), repo, user, {}, connect);
   return { repo, connect, change, calls };
 }
+
+test("reflected credentials with JSON escapes cannot reach discovery or the VM", async () => {
+  const signal = new AbortController().signal;
+  const connection = { ...save, auth: "bearer" as const };
+  await expect(fixture("Key " + secret).connect(connection, signal)).rejects.toThrow("Invalid MCP tool metadata");
+  const client = await fixture().connect(connection, signal);
+  try {
+    await expect(client.call("read", { echo: "Key " + secret }, signal)).rejects.toThrow("Invalid MCP result");
+  } finally {
+    await client.close();
+  }
+});
 
 test("remote MCP connections reject nonpublic destinations", async () => {
   for (const ip of ["0.0.0.0", "127.0.0.1", "10.10.0.1", "172.16.20.20", "192.168.0.5", "169.254.169.254",
@@ -111,7 +123,9 @@ test("only authenticated tasks inherit enabled servers, with explicit opt-out an
     expect((await request("mcp", undefined, save)).status).toBe(401);
     expect(await (await request("mcp", "bob")).json()).toEqual({ revision: null, servers: [] });
     expect(await (await request("mcp", "alice")).text()).not.toContain(secret);
-    expect((await request("tasks", "bob", { ...input, mcpServers: grants })).status).toBe(409);
+    const conflict = await request("tasks", "bob", { ...input, mcpServers: grants });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: "MCP_SELECTION_CHANGED" });
     for (const mcpServers of [undefined, [], grants]) {
       const result = await request("tasks", "alice", { ...input, mcpServers });
       expect(result.status).toBe(201);

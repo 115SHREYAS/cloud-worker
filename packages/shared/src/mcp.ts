@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const MAX_MCP_SERVERS = 12;
+export const MCP_SELECTION_CHANGED = "MCP_SELECTION_CHANGED";
 const serverName = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/, "Use a lowercase name starting with a letter, up to 32 characters.");
 const toolName = z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/);
 export const McpToolNamesSchema = z.array(toolName).min(1).max(256)
