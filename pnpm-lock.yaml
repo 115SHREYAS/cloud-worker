@@ -37,7 +37,7 @@ importers:
         version: 6.3.8(ioredis@6.0.0(supports-color@7.2.0))
       drizzle-orm:
         specifier: ^0.45.2
-        version: 0.45.2(bun-types@1.4.5)(postgres@3.4.9)
+        version: 0.45.2(bun-types@1.4.2)(postgres@3.4.9)
       ioredis:
         specifier: ^6.0.0
         version: 6.0.0(supports-color@7.2.0)
@@ -53,7 +53,7 @@ importers:
     devDependencies:
       '@types/bun':
         specifier: latest
-        version: 1.4.5
+        version: 1.4.2
       '@types/ioredis':
         specifier: ^5.0.0
         version: 5.0.0(supports-color@7.2.0)
@@ -1276,8 +1276,8 @@ packages:
   '@types/bun@1.4.1':
     resolution: {integrity: sha512-0AVGiTXGajf1rgKom3N+c5L7CBxuoyyv1i44M0nX4UDK0G/fnRAMiri93nHuVPIb429KKtAgj7HatVmmOjeQLA==}
 
-  '@types/bun@1.4.5':
-    resolution: {integrity: sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q==}
+  '@types/bun@1.4.2':
+    resolution: {integrity: sha512-GimotNn7+ZV0uVArItBbriZsR1oNf0+WTzPkdcFrzShI7k2norL0uzEaJT8T33dWr7O/c9ZDuAFQrctKCi72oQ==}
 
   '@types/debug@4.1.13':
     resolution: {integrity: sha512-KSVgmQmzMwPlmtljOomayoR89W4FynCAi3E8PPs7vmDVPe84hT+vGPKkJfThkmXs0x0jAaa9U8uW8bbfyS2fWw==}
@@ -1674,8 +1674,8 @@ packages:
   bun-types@1.4.1:
     resolution: {integrity: sha512-loKuVrAFZKfEv+JvWkHRS9GW5IqLuLRjVXN9p+vZvBN86O5hf/pBZQ5hSoyipsrMmWObZBDvWnlmKvjKTM0PdA==}
 
-  bun-types@1.4.5:
-    resolution: {integrity: sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg==}
+  bun-types@1.4.2:
+    resolution: {integrity: sha512-bxV1FgK7yBIzjRe5zBozIM4Bem11ZJcCXSrjWRG3YWLt8yFDePu4cLjpebO8OvPeIE9trbyPF4fuj3Cia4Fj3w==}
 
   call-bind-apply-helpers@1.0.2:
     resolution: {integrity: sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ==}
@@ -2828,7 +2828,6 @@ packages:
 
   node-abort-controller@3.1.1:
     resolution: {integrity: sha512-AGK2yQKIjRuqnc6VkX2Xj5d+QW8xZ87pa1UK6yA6ouUyuxfHuMP6umE5QK7UmTeOAymo+Zx1Fxiuw9rVx8taHQ==}
-    deprecated: This package is no longer needed on supported Node.js versions. Node.js 16+ includes AbortController and AbortSignal as built-in globals. All Node.js versions requiring this polyfill are end-of-life. Use the built-in globals instead.
 
   node-exports-info@1.6.2:
     resolution: {integrity: sha512-kXs9Go0cah0qHVV2v389IXQLdLCeE1xfFtjOAF+iobu0OIoG1pje8At2vMHyaPMiPMnG/LWP50twML21eMcAag==}
@@ -4227,9 +4226,9 @@ snapshots:
     dependencies:
       bun-types: 1.4.1
 
-  '@types/bun@1.4.5':
+  '@types/bun@1.4.2':
     dependencies:
-      bun-types: 1.4.5
+      bun-types: 1.4.2
 
   '@types/debug@4.1.13':
     dependencies:
@@ -4596,7 +4595,7 @@ snapshots:
     dependencies:
       '@types/node': 20.19.43
 
-  bun-types@1.4.5:
+  bun-types@1.4.2:
     dependencies:
       '@types/node': 20.19.43
       undici-types: 6.21.0
@@ -4749,9 +4748,9 @@ snapshots:
       esbuild: 0.25.12
       tsx: 4.23.13
 
-  drizzle-orm@0.45.2(bun-types@1.4.5)(postgres@3.4.9):
+  drizzle-orm@0.45.2(bun-types@1.4.2)(postgres@3.4.9):
     optionalDependencies:
-      bun-types: 1.4.5
+      bun-types: 1.4.2
       postgres: 3.4.9
 
   dunder-proto@1.0.1:

@@ -308,7 +308,7 @@
         </div>
         <div class="meta-item">
           <span class="meta-label">Harnesses</span>
-          <span class="meta-val">OpenAI Codex / Claude Code CLI</span>
+          <span class="meta-val">Codex / Claude / Antigravity</span>
         </div>
         <div class="meta-item">
           <span class="meta-label">Control Plane</span>
@@ -339,9 +339,9 @@
 
       <div class="grid-2">
         <div class="panel">
-          <h4 style="color: var(--accent);">1. In-VM Subscription Harness</h4>
+          <h4 style="color: var(--accent);">1. In-VM Agent Harnesses</h4>
           <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 0;">
-            The agent runs official CLI binaries (<code>@openai/codex</code> and <code>@anthropic-ai/claude-code</code>) directly inside the customer's isolated Firecracker microVM. By injecting user subscription tokens (ChatGPT Plus/Pro/Team, Claude Pro/Team/Max), high-turn coding sessions run under flat monthly quotas rather than per-token metered rates.
+            Codex, Claude Code, and Google Antigravity run inside the task’s Firecracker microVM. Codex uses the owner’s ChatGPT session or OpenAI API key. Claude uses a Claude Console API key through the control plane’s inference proxy. Antigravity asks the owner to sign in to Google for each new task.
           </p>
         </div>
         <div class="panel">
@@ -477,18 +477,18 @@
             <!-- NETFILTER SECURITY BOUNDARY -->
             <rect x="35" y="438" width="950" height="42" rx="4" fill="#1a140a" stroke="#d97706" />
             <text x="45" y="456" fill="#fbbf24" font-size="11" font-weight="600">Egress Firewall (iptables / init-workspace.ts):</text>
-            <text x="45" y="472" fill="#d4d4d8" font-size="10">ALLOW: github.com, npmjs.org, pypi.org, api.openai.com, api.anthropic.com | BLOCK: 169.254.169.254 (Cloud Metadata), RFC1918 Private Subnets</text>
+            <text x="45" y="472" fill="#d4d4d8" font-size="10">When applied, rules block link-local and private IPv4 destinations while allowing DNS and public outbound traffic.</text>
 
             <!-- SUB-BOX 1: CREDENTIALS & SESSIONS -->
             <rect x="35" y="492" width="280" height="250" rx="4" fill="#14141c" stroke="#333344" />
-            <text x="45" y="512" fill="#ffffff" font-size="12" font-weight="600">Subscription Token Injection</text>
-            <text x="45" y="530" fill="#888899" font-size="10">Injected by AgentSession.run()</text>
-            <text x="45" y="555" fill="#e4e4e7" font-size="10">Codex: <code>/root/.codex/auth.json</code></text>
-            <text x="45" y="575" fill="#e4e4e7" font-size="10">Claude: <code>/root/.claude.json</code></text>
+            <text x="45" y="512" fill="#ffffff" font-size="12" font-weight="600">Task owner authentication</text>
+            <text x="45" y="530" fill="#888899" font-size="10">Antigravity · Google sign-in per task</text>
+            <text x="45" y="555" fill="#e4e4e7" font-size="10">Codex · ChatGPT session or OpenAI API key</text>
+            <text x="45" y="575" fill="#e4e4e7" font-size="10">Claude · Proxy token for the active turn</text>
             <text x="45" y="600" fill="#9494a8" font-size="10">Session Persistence Files:</text>
             <text x="45" y="620" fill="#38bdf8" font-size="10">.cloud-worker/codex-thread-id</text>
             <text x="45" y="638" fill="#38bdf8" font-size="10">.cloud-worker/claude-session-id</text>
-            <text x="45" y="665" fill="#a855f7" font-size="10">Refreshed OAuth capture after run</text>
+            <text x="45" y="665" fill="#a855f7" font-size="10">Refreshed Codex session after a turn</text>
             <text x="45" y="682" fill="#a855f7" font-size="10">Saved back to control plane DB</text>
 
             <!-- SUB-BOX 2: IN-VM CLI HARNESS RUNNERS -->
@@ -499,14 +499,14 @@
             <rect x="340" y="542" width="290" height="60" rx="3" fill="#1b1b26" stroke="#444458" />
             <text x="350" y="560" fill="#38bdf8" font-size="11" font-weight="600">OpenAI Codex SDK Runner (Primary)</text>
             <text x="350" y="576" fill="#888899" font-size="10"><code>codex.resumeThread()</code> / Structured Events</text>
-            <text x="350" y="592" fill="#10b981" font-size="9">Fallback: <code>codex exec --dangerously-bypass-sandbox</code></text>
+            <text x="350" y="592" fill="#10b981" font-size="9">CLI fallback · codex exec</text>
 
             <rect x="340" y="612" width="290" height="60" rx="3" fill="#1b1b26" stroke="#444458" />
             <text x="350" y="630" fill="#a855f7" font-size="11" font-weight="600">Claude Code SDK Runner (Primary)</text>
             <text x="350" y="646" fill="#888899" font-size="10"><code>options.resume</code> / Structured JSON Events</text>
             <text x="350" y="662" fill="#10b981" font-size="9">Fallback: <code>claude -c -p --dangerously-skip-permissions</code></text>
 
-            <text x="340" y="695" fill="#f59e0b" font-size="10">Zero-latency NVMe filesystem &amp; bash execution</text>
+            <text x="340" y="695" fill="#f59e0b" font-size="10">Google Antigravity ACP runner</text>
             <text x="340" y="710" fill="#9494a8" font-size="10">Direct stdout demuxing &amp; StreamEvent parsing</text>
 
             <!-- SUB-BOX 3: WORKSPACE & REPO -->
@@ -515,7 +515,7 @@
             <text x="665" y="530" fill="#888899" font-size="10">Directory: /workspace</text>
 
             <text x="665" y="555" fill="#e4e4e7" font-size="10">Working Branch: <code>agent/patch-&lt;taskId&gt;</code></text>
-            <text x="665" y="575" fill="#e4e4e7" font-size="10">Base Branch: <code>main</code> or <code>master</code></text>
+            <text x="665" y="575" fill="#e4e4e7" font-size="10">Base branch selected for the task</text>
             <text x="665" y="595" fill="#888899" font-size="10">Ephemeral Git Identity &amp; App Token</text>
 
             <rect x="665" y="612" width="310" height="50" rx="3" fill="#1b1b26" stroke="#444458" />
@@ -601,32 +601,31 @@
     <!-- SECTION 4: LIFECYCLE -->
     <section id="lifecycle">
       <h2>4. MicroVM Lifecycle and Multi-Turn Execution</h2>
-      <p>
-        The execution cycle of a coding task follows a deterministic state machine orchestrated by <code>TaskWorker</code> in <code>apps/server/src/queue/task-worker.ts</code>:
-      </p>
-
       <ol>
         <li>
           <strong>Task Admission (Pending):</strong> The client dispatches <code>POST /api/tasks</code>. The server validates parameters with Zod, writes a <code>pending</code> record to the task repository, publishes the initial status to the EventBus, and pushes the job to <code>TaskQueue</code>.
         </li>
         <li>
-          <strong>Credential Resolution:</strong> Before touching the sandbox, the worker resolves auth credentials. It checks for user subscription tokens stored in <code>claude_auth_sessions</code> (or host-detected files) or an API key fallback. If no credentials exist, the task fails immediately with actionable instructions.
+          <strong>Provider credentials.</strong> For Codex and Claude, the worker reads the task owner’s saved credentials from the repository (<code>auth_sessions</code> in PostgreSQL). Missing credentials stop the task before provisioning. Antigravity sign-in happens after provisioning.
         </li>
         <li>
           <strong>MicroVM Allocation (Provisioning):</strong> The worker calls <code>SandboxManager.create()</code> to provision an isolated Firecracker microVM via E2B. The allocated <code>sandboxId</code> is recorded on the task record.
         </li>
         <li>
-          <strong>Environment &amp; Firewall Initialization:</strong> <code>initWorkspace</code> applies network isolation rules inside the VM via <code>iptables</code>. It drops traffic to <code>169.254.169.254</code> (AWS/GCP metadata) and RFC1918 subnets while whitelisting GitHub, package registries, and model provider endpoints.
+          <strong>Workspace initialization.</strong> <code>initWorkspace</code> sets up Git and attempts to block link-local and private IPv4 traffic with <code>iptables</code>. The worker logs a warning if the rules cannot be applied.
         </li>
         <li>
-          <strong>Git Setup (Cloning):</strong> The target repository is cloned into <code>/workspace</code> using an ephemeral GitHub installation token or user credentials. A task-isolated branch is checked out: <code>git checkout -B agent/patch-&lt;taskId&gt;</code>.
+          <strong>Google sign-in.</strong> Antigravity tasks enter <code>awaiting_auth</code>. The owner opens the Google sign-in link and submits the one-time code in the task. The worker then resumes cloning.
         </li>
         <li>
-          <strong>In-VM Execution Loop (Turn 1):</strong> 
+          <strong>Git setup.</strong> The worker clones the requested branch into <code>/workspace</code> and creates a working branch. For connected repositories, it checks the installation and the owner’s write access before requesting a repository token.
+        </li>
+        <li>
+          <strong>First turn</strong>
           <ul>
-            <li>The prompt is written to <code>/tmp/.agent-prompt-&lt;id&gt;.txt</code> to prevent dirtying the git status.</li>
-            <li>Stored subscription tokens are injected into <code>/root/.codex/auth.json</code> or <code>/root/.claude.json</code>.</li>
-            <li>The worker spawns the in-VM SDK runner (e.g. <code>codex-runner.mjs</code>). The runner runs directly against local NVMe storage and streams structured JSON lines to stdout.</li>
+            <li>The runner reads the prompt from a file outside the repository.</li>
+            <li>Codex uses the saved ChatGPT session or OpenAI API key. The Claude runner receives a short-lived proxy token. The proxy adds the owner’s Claude Console key to requests.</li>
+            <li>Antigravity runs through the Agent Client Protocol (ACP). If Google requests account verification, the task enters <code>awaiting_verification</code>. The owner completes verification and retries the same turn.</li>
             <li>The server demuxes raw output into <code>StreamEvent</code> objects (<code>thought</code>, <code>tool_call</code>, <code>tool_result</code>, <code>stdout</code>, <code>stderr</code>) and broadcasts them via the EventBus.</li>
           </ul>
         </li>
@@ -639,7 +638,7 @@
           </ul>
         </li>
         <li>
-          <strong>Warm Standby &amp; Queue Resolution:</strong> 
+          <strong>Warm standby and queued prompts</strong>
           <ul>
             <li>If the user queued a prompt while Turn 1 was executing, the worker pops it from <code>pendingPrompts</code> and immediately triggers Turn 2.</li>
             <li>Otherwise, the task transitions to <code>waiting_input</code> with <code>warmExpiresAt = now + 10m</code>. The VM remains warm in memory.</li>
@@ -648,7 +647,7 @@
           </ul>
         </li>
         <li>
-          <strong>Session Ceiling &amp; VM Teardown:</strong> A hard 55-minute ceiling guards against E2B's 1-hour microVM limit. When the task completes or times out, <code>sandbox.destroy()</code> terminates the microVM. Refreshed OAuth tokens are saved back to the database.
+          <strong>Session Ceiling &amp; VM Teardown:</strong> A hard 55-minute ceiling guards against E2B's 1-hour microVM limit. When the task completes or times out, <code>sandbox.destroy()</code> terminates the microVM. The worker saves refreshed Codex sessions under the task owner’s account after each turn.
         </li>
       </ol>
 
@@ -780,8 +779,8 @@
           <tr>
             <td><strong>GitHub Access</strong></td>
             <td>GitHub App Installation Tokens</td>
-            <td>PAT or Demo Mode</td>
-            <td>Falls back to <code>GITHUB_TOKEN</code> if App credentials are not provided, or initializes an empty local git workspace for testing.</td>
+            <td>Local workspace for Codex and Claude</td>
+            <td>Connected repositories use GitHub App installation tokens. Antigravity stops if the requested branch cannot be cloned. Codex and Claude can fall back to an empty local workspace.</td>
           </tr>
         </tbody>
       </table>
@@ -790,10 +789,6 @@
     <!-- SECTION 7: ONBOARDING -->
     <section id="onboarding">
       <h2>7. Local Setup, Workflows, and Test Commands</h2>
-      <p>
-        Follow these steps to set up your local development environment and run verification tests:
-      </p>
-
       <h3>Prerequisites</h3>
       <ul>
         <li><strong>Node.js</strong> v20+ and <strong>pnpm</strong> v11+</li>
@@ -805,8 +800,8 @@
       <pre># 1. Install all dependencies across the monorepo
 pnpm install
 
-# 2. Copy example environment files
-cp apps/server/.env.example apps/server/.env
+# 2. Create the server environment file and set E2B_API_KEY
+cp .env.example apps/server/.env
 
 # 3. Start full development stack (Turborepo: Server on 3001, Web on 3000)
 pnpm dev
@@ -816,9 +811,6 @@ pnpm dev:server   # Starts apps/server via Bun watch
 pnpm dev:web      # Starts apps/web via Next.js Turbopack</pre>
 
       <h3>Running the Test Suite</h3>
-      <p>
-        The repository includes targeted verification scripts for each layer:
-      </p>
       <pre># Run domain contract and Zod schema tests
 bun test packages/shared/src/contracts.test.ts
 
@@ -828,7 +820,7 @@ bun apps/server/src/test-server.ts
 # Test GitHub token manager and webhook logic
 bun apps/server/src/test-github.ts
 
-# Test host credential detection and onboarding relay
+# Test user authentication and onboarding
 bun apps/server/src/test-auth-onboarding.ts
 
 # Test security guards, rate limiting, and session tokens
@@ -840,7 +832,7 @@ pnpm typecheck</pre>
       <h3>Common Gotchas and Troubleshooting</h3>
       <ul>
         <li>
-          <strong>Missing Credentials Error:</strong> If tasks fail immediately with "No valid authentication credentials found", verify that you either have <code>~/.codex/auth.json</code>, <code>~/.claude.json</code>, or have configured <code>OPENAI_API_KEY</code> / <code>ANTHROPIC_API_KEY</code> in <code>apps/server/.env</code>.
+          <strong>Provider sign-in.</strong> In Settings, connect ChatGPT or add an OpenAI API key for Codex. For Claude, add a Claude Console API key and configure an HTTPS <code>CLAUDE_PROXY_URL</code> or <code>APP_URL</code> reachable from E2B. For Antigravity, sign in from the task. If the code expires, start a new task.
         </li>
         <li>
           <strong>MicroVM Session Timeouts:</strong> E2B imposes a hard 1-hour wall-clock limit per microVM. The worker enforces a 55-minute ceiling (<code>maxSessionDurationMs = 3,300,000 ms</code>). Sandbox instances that exceed this limit are automatically cleaned up by <code>sandbox-cleaner.ts</code>.

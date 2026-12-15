@@ -3,7 +3,7 @@ import type { TaskRepository } from "../db/repository";
 import type { TaskQueue } from "../queue/task-queue";
 import { canWriteRepository, type GitHubTokenManager } from "./token-manager";
 import type { GitHubInstallation } from "@cloud-worker/shared";
-import { ClaudeApiKeySchema, DEFAULT_CLAUDE_MODEL, resolveClaudeModel } from "@cloud-worker/shared";
+import { ClaudeApiKeySchema, CreateTaskInputSchema, DEFAULT_CLAUDE_MODEL, resolveClaudeModel } from "@cloud-worker/shared";
 
 export interface HandleWebhookOptions {
   event: string;
@@ -183,25 +183,18 @@ export async function handleGitHubWebhook(
         }
       }
 
-      model = resolveClaudeModel(model);
+      const input = CreateTaskInputSchema.safeParse({
+        repo: { owner, repo, branch: defaultBranch, installationId },
+        prompt: `Issue #${payload.issue?.number}: ${payload.issue?.title || ""}\n\nTask: ${cleanPrompt}`,
+        model: resolveClaudeModel(model),
+      });
+      if (!input.success) {
+        return { handled: true, action: "issue_comment.invalid_task", message: input.error.issues[0]?.message };
+      }
 
       const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const workingBranch = `agent/patch-${taskId}`;
-      const task = await repository.createTask(
-        taskId,
-        {
-          repo: {
-            owner,
-            repo,
-            branch: defaultBranch,
-            installationId,
-          },
-          prompt: `Issue #${payload.issue?.number}: ${payload.issue?.title || ""}\n\nTask: ${cleanPrompt}`,
-          model,
-        },
-        workingBranch,
-        commenterUser.id,
-      );
+      const task = await repository.createTask(taskId, input.data, workingBranch, commenterUser.id);
 
       await taskQueue.enqueue(task.id);
 
