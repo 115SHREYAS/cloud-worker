@@ -116,8 +116,11 @@ async function main() {
     allowDangerouslySkipPermissions: true,
     persistSession: true,
     systemPrompt: { type: "preset", preset: "claude_code" },
-    settingSources: [],
+    ...(process.env.CW_PERSONAL_SKILLS === "1"
+      ? { settingSources: ["user"], skills: "all" }
+      : { settingSources: [] }),
     strictMcpConfig: true,
+    ...(process.env.CW_MCP_CONFIG ? JSON.parse(process.env.CW_MCP_CONFIG) : {}),
     settings: { disableAllHooks: true },
   };
 
@@ -156,6 +159,7 @@ async function main() {
   let finalMessage;
   let failure;
   const stream = sdk.query({ prompt, options });
+  const mcpCalls = new Set();
 
   try {
     for await (const message of stream) {
@@ -181,6 +185,20 @@ async function main() {
         }
       }
 
+      // The gateway reports MCP activity without arguments or tool results.
+      if (Array.isArray(message.message?.content)) {
+        const content = message.message.content.filter((block) => {
+          if (block.type === "tool_use" && block.name?.startsWith("mcp__")) {
+            mcpCalls.add(block.id);
+            return false;
+          }
+          return block.type !== "tool_result" || !mcpCalls.has(block.tool_use_id);
+        });
+        if (content.length !== message.message.content.length) {
+          emit({ t: "ev", e: { type: message.type, message: { ...message.message, content } } });
+          continue;
+        }
+      }
       emit({ t: "ev", e: message.type === "result" ? result : message });
     }
   } catch (err) {

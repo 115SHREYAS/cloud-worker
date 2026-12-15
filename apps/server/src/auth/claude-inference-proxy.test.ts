@@ -11,6 +11,40 @@ const firstKey = "sk-ant-api03-first-test-key";
 const secondKey = "sk-ant-api03-second-test-key";
 
 describe("Claude inference proxy", () => {
+  test("routes OpenCode turns to the chosen plan with a stable session and no Anthropic key", async () => {
+    const key = "oc_sk_test_opencode";
+    const calls: string[] = [];
+    const proxy = new ClaudeInferenceProxy(origin, async (url, init) => {
+      const headers = new Headers(init.headers);
+      expect(headers.get("authorization")).toBe(`Bearer ${key}`);
+      expect(headers.get("x-api-key")).toBeNull();
+      expect(headers.get("x-opencode-session")).toBe("task-id");
+      calls.push(url.href);
+      return Response.json({ ok: true });
+    });
+    for (const go of [true, false]) {
+      await proxy.withTurn(key, 30_000, new AbortController().signal, async (connection) => {
+        expect(connection.aliasModel).toBe("glm-5.3");
+        expect(JSON.stringify(connection)).not.toContain(key);
+        const url = new URL(connection.baseUrl + "/v1/messages");
+        const otherModel = await proxy.forward(new Request(url.href, {
+          method: "POST", body: JSON.stringify({ model: "other" }),
+          headers: { Authorization: 'Bearer ' + connection.token },
+        }), url);
+        expect(otherModel.status).toBe(400);
+        const response = await proxy.forward(new Request(url.href, {
+          method: "POST", body: JSON.stringify({ model: "glm-5.3" }),
+          headers: { Authorization: `Bearer ${connection.token}`, "x-api-key": "untrusted", "x-opencode-session": "other" },
+        }), url);
+        expect(response.status).toBe(200);
+      }, { go, sessionId: "task-id", model: "glm-5.3" });
+    }
+    expect(calls).toEqual([
+      "https://opencode.ai/inference/go/anthropic/v1/messages",
+      "https://opencode.ai/inference/anthropic/v1/messages",
+    ]);
+  });
+
   test("streams authorized requests through the server with the owning turn's key", async () => {
     const calls: Array<{ url: string; headers: Headers; redirect?: RequestInit["redirect"] }> = [];
     let streamController: ReadableStreamDefaultController<string> | undefined;

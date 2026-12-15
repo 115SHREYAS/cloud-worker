@@ -65,7 +65,7 @@ function WorkspacePreview() {
                 </div>
                 <div className="landing-preview-result">
                   <span><Check size={15} /> Tests passed</span>
-                  <span><GitPullRequest size={15} /> Pull request ready</span>
+                  <span><GitPullRequest size={15} /> Ready for review</span>
                 </div>
               </>
             )}
@@ -97,8 +97,8 @@ function WorkspacePreview() {
 
 const workflow = [
   { icon: FolderGit2, title: "Pick a repository", description: "Connect GitHub and choose the branch your agent should start from." },
-  { icon: Terminal, title: "Start a task", description: "Send a prompt to Codex, Claude Agent, or Google Antigravity. Follow its terminal output and queue instructions as it works." },
-  { icon: GitPullRequest, title: "Review the diff", description: "Inspect the changes in Cloud Worker and open the pull request on GitHub for review." },
+  { icon: Terminal, title: "Start a task", description: "Send a prompt to Codex or Claude Agent. Follow its terminal output and queue instructions as it works." },
+  { icon: GitPullRequest, title: "Review the diff", description: "Review the branch, request edits, and open a GitHub pull request when you’re ready." },
 ];
 
 export function LandingWalkthrough() {
@@ -117,7 +117,7 @@ export function LandingWalkthrough() {
           <div className="landing-hero-copy">
             <h1 id="landing-title">Run your coding agents in the cloud.</h1>
             <p>
-              Give Codex, Claude Agent, or Google Antigravity a GitHub task, watch it work in an isolated
+              Give your coding agent a GitHub task, watch it work in an isolated
               Linux sandbox, and review the changes before you merge.
             </p>
             <a href="/api/auth/github" className="cw-button cw-button-primary">
@@ -132,11 +132,12 @@ export function LandingWalkthrough() {
         <section className="landing-wrap landing-providers" aria-labelledby="providers-title">
           <div>
             <h2 id="providers-title">Use the account you already have</h2>
-            <p>Use your ChatGPT account for Codex, an API key for Codex or Claude Agent, or sign in with Google for Antigravity.</p>
+            <p>Use a subscription, connect an API key, or sign in to Google for each Antigravity task.</p>
           </div>
           <ul>
             <li><ProviderIcon provider="codex" size={22} /> OpenAI Codex</li>
             <li><ProviderIcon provider="claude" size={22} /> Claude Agent</li>
+            <li><ProviderIcon provider="opencode" size={22} /> OpenCode</li>
             <li><ProviderIcon provider="antigravity" size={22} /> Google Antigravity</li>
           </ul>
         </section>

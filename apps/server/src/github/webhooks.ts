@@ -198,17 +198,17 @@ export async function handleGitHubWebhook(
 
       await taskQueue.enqueue(task.id);
 
-
-
       // Post confirmation comment if tokenManager is configured
       if (tokenManager && tokenManager.isConfigured() && installationId && payload.issue?.number) {
         try {
           const octokit = await tokenManager.getInstallationOctokit(installationId);
+          const appUrl = process.env.APP_URL?.replace(/\/+$/, "");
+          const review = appUrl ? "[Review changes in Cloud Worker](" + appUrl + "/?task=" + task.id + ")" : "Review changes in Cloud Worker";
           await octokit.rest.issues.createComment({
             owner,
             repo,
             issue_number: payload.issue.number,
-            body: `Cloud Worker agent dispatched for this task.\n- **Task ID**: \`${task.id}\`\n- **Branch**: \`${task.workingBranch}\``,
+            body: review + " and create a PR when ready.\n" + `Cloud Worker agent dispatched for this task.\n- **Task ID**: \`${task.id}\`\n- **Branch**: \`${task.workingBranch}\``,
           });
         } catch (commentErr) {
           console.warn("[webhooks] Failed to post confirmation comment:", commentErr);

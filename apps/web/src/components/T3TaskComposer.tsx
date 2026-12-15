@@ -2,20 +2,21 @@
 
 import { useState, useRef, useEffect, useMemo } from "react";
 import {
-  AVAILABLE_MODELS,
-  DEFAULT_CLAUDE_MODEL,
+  TaskProviderSchema,
+  resolveTaskProvider,
+  type TaskProvider,
   getAvailableModels,
-  getHarnessForModel,
   resolveClaudeModel,
   type CreateTaskInput,
-  type Harness,
   type ReasoningEffort,
   type ModelOption,
+  type McpServer,
 } from "@cloud-worker/shared";
 import {
   fetchGitHubBranches,
   fetchAvailableModels,
-  fetchAuthStatus,
+  mcpLibrary,
+  McpSelectionChangedError,
   type GitHubBranch,
 } from "../lib/api";
 import {
@@ -28,6 +29,7 @@ import {
   Loader2,
   ArrowRight,
 } from "lucide-react";
+import { taskProviders } from "../lib/providers";
 import { ProviderIcon } from "./ProviderIcon";
 
 export interface InstalledRepoItem {
@@ -56,6 +58,8 @@ interface T3TaskComposerProps {
   isSubmitting: boolean;
   defaultModel?: string;
   defaultAuthMode?: string;
+  settingsOpen: boolean;
+  onOpenProviderSettings: () => void;
   onOpenRepositorySettings?: () => void;
 }
 
@@ -75,33 +79,41 @@ export function T3TaskComposer({
   isSubmitting,
   defaultModel = "codex",
   defaultAuthMode = "subscription",
+  settingsOpen,
+  onOpenProviderSettings,
   onOpenRepositorySettings,
 }: T3TaskComposerProps) {
   const [prompt, setPrompt] = useState("");
+  const [servers, setServers] = useState<McpServer[] | null>(null);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [mcpUnavailable, setMcpUnavailable] = useState(false);
+  const [mcpConflicts, setMcpConflicts] = useState(0);
 
-  // Harness & Model selection
-  const [harness, setHarness] = useState<Harness>(() => getHarnessForModel(defaultModel));
-  const [harnessAuthMode, setHarnessAuthMode] = useState<"subscription" | "api_key">(() => {
-    return defaultAuthMode === "api_key" ? "api_key" : "subscription";
-  });
-  const [harnessModels, setHarnessModels] = useState<ModelOption[]>(() => {
-    const initialProvider = getHarnessForModel(defaultModel);
-    return getAvailableModels(initialProvider, initialProvider === "claude" || defaultAuthMode === "api_key");
-  });
-  const [selectedModelId, setSelectedModelId] = useState<string>(() => {
-    const initialProvider = getHarnessForModel(defaultModel);
-    const available = getAvailableModels(initialProvider, initialProvider === "claude" || defaultAuthMode === "api_key");
-    const found = available.find((m) => m.id === resolveClaudeModel(defaultModel));
-    if (found) return found.id;
-    return available[0]?.id || (initialProvider === "claude" ? DEFAULT_CLAUDE_MODEL : initialProvider === "antigravity" ? "antigravity" : "codex");
-  });
+  useEffect(() => {
+    if (settingsOpen) return;
+    let active = true;
+    mcpLibrary().then((library) => {
+      if (!active) return;
+      setServers(library.servers.filter((server) => server.enabled));
+      setMcpUnavailable(false);
+    }).catch(() => {
+      if (!active) return;
+      setServers([]);
+      setMcpUnavailable(true);
+    });
+    return () => { active = false; };
+  }, [settingsOpen, mcpConflicts]);
+
+  const [harness, setHarness] = useState(() => resolveTaskProvider(defaultModel));
+  const [selectedModelId, setSelectedModelId] = useState(() => resolveClaudeModel(defaultModel));
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("medium");
-
-  // Keep harnessAuthMode in sync if defaultAuthMode prop updates
-  const [prevDefaultAuthMode, setPrevDefaultAuthMode] = useState(defaultAuthMode);
-  if (defaultAuthMode && defaultAuthMode !== prevDefaultAuthMode) {
-    setPrevDefaultAuthMode(defaultAuthMode);
-    setHarnessAuthMode(defaultAuthMode === "api_key" ? "api_key" : "subscription");
+  const [catalog, setCatalog] = useState<{ provider: TaskProvider; models: ModelOption[]; error?: string } | null>(null);
+  const [previousDefault, setPreviousDefault] = useState(defaultModel);
+  if (previousDefault !== defaultModel) {
+    setPreviousDefault(defaultModel);
+    setHarness(resolveTaskProvider(defaultModel));
+    setSelectedModelId(resolveClaudeModel(defaultModel));
+    setCatalog(null);
   }
 
   // Real Branches state
@@ -122,27 +134,29 @@ export function T3TaskComposer({
   const branchDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (settingsOpen) return;
     let ignore = false;
     async function loadModels() {
-      const authStatus = harness === "antigravity" ? null : await fetchAuthStatus(harness).catch(() => null);
-      const mode = harness === "claude"
-        ? "api_key"
-        : harness === "antigravity"
-          ? undefined
-          : authStatus?.authMode || (defaultAuthMode === "api_key" ? "api_key" : "subscription");
-      if (ignore) return;
-      if (harness === "codex" && mode) setHarnessAuthMode(mode);
-
-      const fetched = await fetchAvailableModels(harness, mode).catch(() => []);
-      if (ignore) return;
-      const options = fetched.length > 0 ? fetched : getAvailableModels(harness, mode === "api_key");
-      setHarnessModels(options);
-      setSelectedModelId((current) => options.some((model) => model.id === current) ? current : options[0]?.id ?? current);
+      try {
+        const models = await fetchAvailableModels(harness);
+        if (ignore) return;
+        setCatalog({ provider: harness, models });
+        const first = models[0];
+        if (harness === "opencode" && first) {
+          setSelectedModelId((id) => !id || id === "opencode" ? first.id : id);
+        }
+      } catch (error) {
+        if (ignore) return;
+        if (harness === "codex") {
+          setCatalog({ provider: harness, models: getAvailableModels(harness, defaultAuthMode === "api_key") });
+        } else {
+          setCatalog({ provider: harness, models: [], error: error instanceof Error ? error.message : "Could not load models." });
+        }
+      }
     }
-
     void loadModels();
     return () => { ignore = true; };
-  }, [harness, defaultAuthMode]);
+  }, [harness, defaultModel, defaultAuthMode, settingsOpen]);
 
   // Fetch real branches from GitHub whenever selectedRepo changes
   useEffect(() => {
@@ -234,14 +248,13 @@ export function T3TaskComposer({
     };
   }, []);
 
-  const selectedModelObj = useMemo(() => {
-    return (
-      harnessModels.find((m) => m.id === selectedModelId) ||
-      harnessModels[0] ||
-      AVAILABLE_MODELS.find((m) => m.id === selectedModelId) ||
-      AVAILABLE_MODELS[0]
-    );
-  }, [harnessModels, selectedModelId]);
+  const currentCatalog = catalog?.provider === harness ? catalog : null;
+  const supportsMcp = harness !== "antigravity";
+  const harnessModels = currentCatalog?.models ?? [];
+  // A subscription can expire while the composer is open. Don't select
+  // a billable API model on the user's behalf.
+  const selectedModelObj = harnessModels.find((model) => model.id === selectedModelId)
+    ?? (harness === "opencode" || selectedModelId.startsWith("claude-code/") ? undefined : harnessModels[0]);
 
   const filteredRepos = useMemo(() => {
     if (!repoSearch.trim()) return availableRepos;
@@ -260,24 +273,10 @@ export function T3TaskComposer({
     return branches.filter((b) => b.name.toLowerCase().includes(q));
   }, [branches, branchSearch]);
 
-  const handleSelectHarness = (newHarness: Harness) => {
-    setHarness(newHarness);
-
-    // Pick first available model for this harness
-    const hasApiKey = newHarness === "claude" || (newHarness === "codex" && harnessAuthMode === "api_key");
-    const newModels = getAvailableModels(newHarness, hasApiKey);
-    if (newModels.length > 0) {
-      setHarnessModels(newModels);
-      setSelectedModelId(newModels[0].id);
-      if (newModels[0].defaultEffort) {
-        setReasoningEffort(newModels[0].defaultEffort);
-      }
-    }
-  };
-
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!selectedRepo) return;
+    const taskServers = supportsMcp ? servers : [];
+    if (!selectedRepo || !selectedModelObj || !taskServers) return;
     if (!prompt.trim() || isSubmitting || isFetchingBranches) return;
 
     await onSubmit({
@@ -288,9 +287,16 @@ export function T3TaskComposer({
         installationId: selectedRepo.installationId,
       },
       prompt: prompt.trim(),
-      harness,
+      mcpServers: taskServers.filter(({ id }) => !excluded.includes(id)).map(({ id, version }) => ({ id, version })),
       model: selectedModelObj.id,
       reasoningEffort: selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
+    }).catch((err: unknown) => {
+      if (err instanceof McpSelectionChangedError) {
+        setServers(null);
+        setMcpConflicts((count) => count + 1);
+      } else {
+        alert(err instanceof Error ? err.message : "Failed to create task");
+      }
     });
   };
 
@@ -561,33 +567,52 @@ export function T3TaskComposer({
             className="block w-full resize-none bg-transparent text-sm leading-relaxed text-zinc-100 placeholder-zinc-500 focus:outline-hidden sm:text-base"
           />
 
-          <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] items-center gap-1 border-t border-line pt-2.5 sm:gap-2">
-            <label
-              className="cw-composer-trigger relative grid size-9 place-items-center"
-              title={harness === "codex" ? "OpenAI Codex" : harness === "claude" ? "Claude Agent" : "Google Antigravity"}
-            >
+          {supportsMcp && mcpConflicts > 0 && !mcpUnavailable && (
+            <p role="status" className="mb-2 text-xs text-amber-300">
+              {servers ? "Your MCP servers changed. Review the selection before submitting again." : "Refreshing MCP servers…"}
+            </p>
+          )}
+          {supportsMcp && servers && servers.length > 0 && (
+            <div role="group" aria-label="MCP servers for this task" className="mb-3 flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
+              <span className="mr-1">MCP</span>
+              {servers.map(({ id, name, allowedTools }) => (
+                <button type="button" key={id} aria-pressed={!excluded.includes(id)} title={allowedTools.join(", ")}
+                  onClick={() => setExcluded((ids) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id])}
+                  className="flex cursor-pointer items-center gap-1 rounded-md border border-line bg-panel px-2 py-1 hover:text-foreground aria-pressed:text-accent">
+                  {!excluded.includes(id) && <Check size={12} aria-hidden="true" />}{name}
+                </button>
+              ))}
+            </div>
+          )}
+          {supportsMcp && mcpUnavailable && <p role="status" className="mb-2 text-xs text-amber-300">Could not load MCP servers. This task will run without them.</p>}
+          <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center gap-1 border-t border-line pt-2.5 min-[375px]:grid-cols-[2.75rem_minmax(0,1fr)_6.25rem_2.75rem] sm:grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] sm:gap-2">
+            <label className="cw-composer-trigger relative grid size-11 place-items-center sm:size-9" title={taskProviders[harness].name}>
               <ProviderIcon provider={harness} />
               <ChevronDown size={9} className="pointer-events-none absolute right-0.5 bottom-1 text-zinc-500" />
               <select
-                aria-label="Agent"
+                aria-label="Provider"
                 value={harness}
                 onChange={(event) => {
-                  const provider = event.target.value;
-                  if (provider === "codex" || provider === "claude" || provider === "antigravity") handleSelectHarness(provider);
+                  const provider = TaskProviderSchema.parse(event.target.value);
+                  setHarness(provider);
+                  setCatalog(null);
+                  setSelectedModelId(provider === resolveTaskProvider(defaultModel) ? resolveClaudeModel(defaultModel) : "");
+                  setReasoningEffort("medium");
                 }}
                 className="absolute inset-0 size-full cursor-pointer opacity-0"
               >
-                <option value="codex">OpenAI Codex</option>
-                <option value="claude">Claude Agent</option>
-                <option value="antigravity">Google Antigravity</option>
+                {TaskProviderSchema.options.map((provider) => (
+                  <option key={provider} value={provider}>{taskProviders[provider].name}</option>
+                ))}
               </select>
             </label>
 
             <label className="relative min-w-0">
               <select
                 aria-label="Model"
-                title={selectedModelObj.name}
-                value={selectedModelObj.id}
+                title={selectedModelObj?.name}
+                disabled={harnessModels.length === 0}
+                value={selectedModelObj?.id ?? ""}
                 onChange={(event) => {
                   const model = harnessModels.find((option) => option.id === event.target.value);
                   if (!model) return;
@@ -596,6 +621,11 @@ export function T3TaskComposer({
                 }}
                 className="cw-composer-select"
               >
+                {!selectedModelObj && (
+                  <option value="" disabled>
+                    {!currentCatalog ? "Loading models…" : harnessModels.length ? "Choose a model" : "No models"}
+                  </option>
+                )}
                 {harnessModels.map((model) => (
                   <option key={model.id} value={model.id}>
                     {model.name}{model.badge ? ` (${model.badge})` : ""}
@@ -605,11 +635,11 @@ export function T3TaskComposer({
               <ChevronDown size={13} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-zinc-500" />
             </label>
 
-            <label className="relative min-w-0">
+            <label className="relative col-start-2 row-start-2 min-w-0 min-[375px]:col-start-auto min-[375px]:row-start-auto">
               <select
                 aria-label="Reasoning effort"
-                disabled={!selectedModelObj.supportsReasoning}
-                value={selectedModelObj.supportsReasoning ? reasoningEffort : ""}
+                disabled={!selectedModelObj?.supportsReasoning}
+                value={selectedModelObj?.supportsReasoning ? reasoningEffort : ""}
                 onChange={(event) => {
                   const effort = reasoningOptions.find((option) => option.value === event.target.value);
                   if (effort) setReasoningEffort(effort.value);
@@ -626,19 +656,22 @@ export function T3TaskComposer({
 
             <button
               type="submit"
-              disabled={!prompt.trim() || isSubmitting || isFetchingBranches}
-              className="cw-button cw-button-primary ml-1 size-9 p-0"
+              disabled={(supportsMcp && !servers) || !selectedModelObj || !prompt.trim() || isSubmitting || isFetchingBranches}
+              className="cw-button cw-button-primary col-start-3 row-start-1 size-11 p-0 min-[375px]:col-start-auto min-[375px]:row-start-auto sm:ml-1 sm:size-9"
               aria-label="Start task"
               title="Start task"
             >
               {isSubmitting ? <Loader2 size={16} className="motion-safe:animate-spin" /> : <ArrowUp size={17} />}
             </button>
           </div>
-
-          {harness === "antigravity" && (
-            <p className="mt-2 border-t border-line/60 pt-2 text-xs text-zinc-400">
-              Google Antigravity asks you to sign in to Google when this task starts.
-            </p>
+          {harness === "antigravity" && <p className="mt-2 text-xs text-zinc-400">{taskProviders.antigravity.tagline}</p>}
+          {currentCatalog && !harnessModels.length && (
+            <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+              {currentCatalog.error ?? `Connect ${taskProviders[harness].name} to load your models.`}
+              <button type="button" onClick={onOpenProviderSettings} className="text-blue-400 hover:text-blue-300">
+                Provider settings
+              </button>
+            </div>
           )}
         </form>
       </div>

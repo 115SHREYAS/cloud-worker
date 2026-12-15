@@ -3,12 +3,13 @@ import type {
   CodexSdkUsageSummary,
   ClaudeSdkUsageSummary,
   FileEntry,
+  TaskProvider,
   StreamEvent,
 } from "@cloud-worker/shared";
 
 export type AgentSdkUsageSummary = CodexSdkUsageSummary | ClaudeSdkUsageSummary;
 
-export type AgentProvider = "codex" | "claude";
+export type AgentProvider = TaskProvider;
 
 export interface SandboxManagerConfig {
   template?: string;
@@ -47,19 +48,28 @@ export interface WorkspaceInitResult {
 
 export interface AgentRunOptions {
   isContinue?: boolean;
+  /** Chat history was reconstructed because this VM has no provider session. */
+  freshSandbox?: boolean;
 }
 
 export interface ClaudeProxyConnection {
   baseUrl: string;
   token: string;
+  aliasModel?: string;
 }
+
+export type OpenCodeProxyConnection = ClaudeProxyConnection;
 
 export type AgentAuthentication =
   | { provider?: "codex"; authJson?: string; apiKey?: string }
   | { provider: "claude"; claudeProxy: ClaudeProxyConnection }
-  | { provider: "antigravity" };
+  | { provider: "opencode"; openCodeProxy: OpenCodeProxyConnection }
+  | { provider: "antigravity" }
+  | { provider: "claude"; nativeLogin: true };
 
 export type AgentSessionConfig = AgentAuthentication & {
+  mcpServers?: import("./mcp").McpEndpoint[];
+  hasPersonalSkills?: boolean;
   model?: string;
   reasoningEffort?: "none" | "low" | "medium" | "high";
   githubToken?: string;
@@ -84,7 +94,7 @@ export interface AgentSessionResult {
   diff: string;
   durationMs: number;
   refreshedAuthJson?: string;
-  needsAntigravityVerification?: true;
+  needsAntigravityVerification?: boolean;
   /** Real token usage reported by the Codex SDK on the final turn (undefined for CLI runs). */
   sdkUsage?: AgentSdkUsageSummary;
   /** Final agent message text reported by the Codex SDK for the turn. */

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState, useCallback, useSyncExternalStore } from "react";
+import { useEffect, useState, useCallback, useRef, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type { Task, UserPublicProfile, CreateTaskInput } from "@cloud-worker/shared";
 import {
   fetchTasks,
+  fetchTask,
   getCurrentUser,
   createTask,
   fetchGitHubRepositories,
@@ -29,6 +30,7 @@ import {
 } from "lucide-react";
 
 const desktopQuery = "(min-width: 64rem)";
+const pendingTaskKey = "cloud-worker:pending-task";
 
 function subscribeToDesktop(onChange: () => void) {
   const media = window.matchMedia(desktopQuery);
@@ -40,8 +42,10 @@ export default function DashboardPage() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<UserPublicProfile | null>(null);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [linkedTaskUnavailable, setLinkedTaskUnavailable] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const isDesktop = useSyncExternalStore(
     subscribeToDesktop,
@@ -66,6 +70,14 @@ export default function DashboardPage() {
     setIsLoading(true);
     try {
       const data = await fetchTasks();
+      const taskId = new URLSearchParams(window.location.search).get("task");
+      if (taskId && !data.some((task) => task.id === taskId)) {
+        const linkedTask = await fetchTask(taskId).catch(() => null);
+        if (linkedTask) data.unshift(linkedTask);
+        setLinkedTaskUnavailable(!linkedTask);
+      } else {
+        setLinkedTaskUnavailable(false);
+      }
       setTasks(data);
     } catch (err) {
       console.error("Failed to load tasks:", err);
@@ -90,19 +102,37 @@ export default function DashboardPage() {
       try {
         const user = await getCurrentUser();
         if (ignore) return;
+        const returnUrl = new URL(window.location.href);
+        let linkedTaskId = returnUrl.searchParams.get("task");
+        try {
+          linkedTaskId ||= sessionStorage.getItem(pendingTaskKey);
+          if (user?.onboardingCompleted) sessionStorage.removeItem(pendingTaskKey);
+          else if (linkedTaskId) sessionStorage.setItem(pendingTaskKey, linkedTaskId);
+        } catch {
+          // Opening a link while already signed in also works without browser storage.
+        }
 
         if (user) {
           setCurrentUser(user);
 
+          // Fresh signups go through guided setup (agent credentials + GitHub App
+          // install) before the workspace is usable — without this they land in an
+          // empty workspace with no repositories and no clear next step.
           if (user.onboardingCompleted !== true) {
             router.push("/onboarding");
             return;
           }
 
-          const returnUrl = new URL(window.location.href);
-          if (returnUrl.searchParams.get("settings") === "repositories") {
-            setSettingsTab("repositories");
+          const section = returnUrl.searchParams.get("settings");
+          if (section === "repositories" || section === "provider" || section === "mcp" || section === "skills") {
+            setSettingsTab(section);
             returnUrl.searchParams.delete("settings");
+          }
+          if (linkedTaskId) {
+            returnUrl.searchParams.set("task", linkedTaskId);
+            setActiveTaskId(linkedTaskId);
+          }
+          if (returnUrl.href !== window.location.href) {
             window.history.replaceState(null, "", returnUrl);
           }
 
@@ -110,6 +140,7 @@ export default function DashboardPage() {
           await Promise.all([loadTasks(), loadRepositories()]);
         } else {
           setCurrentUser(null);
+          if (linkedTaskId) router.replace("/login");
         }
       } catch (err) {
         if (!ignore) {
@@ -128,6 +159,33 @@ export default function DashboardPage() {
       ignore = true;
     };
   }, [router, loadTasks, loadRepositories]);
+
+  useEffect(() => {
+    const workspace = workspaceRef.current;
+    const viewport = window.visualViewport;
+    if (!workspace || !viewport || !window.matchMedia("(pointer: coarse)").matches) return;
+
+    const resize = () => {
+      if (viewport.scale === 1 && window.innerHeight - viewport.height > 100) {
+        workspace.style.setProperty("--workspace-viewport-height", `${viewport.height}px`);
+      } else {
+        workspace.style.removeProperty("--workspace-viewport-height");
+      }
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    return () => viewport.removeEventListener("resize", resize);
+  }, [currentUser, isAuthChecking]);
+
+  const selectTask = (id: string | null) => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("task") && url.searchParams.get("task") !== id) {
+      url.searchParams.delete("task");
+      window.history.replaceState(null, "", url);
+    }
+    setLinkedTaskUnavailable(false);
+    setActiveTaskId(id);
+  };
 
   const handleSignOut = async () => {
     try {
@@ -148,10 +206,7 @@ export default function DashboardPage() {
     try {
       const newTask = await createTask(input);
       setTasks((prev) => [newTask, ...prev]);
-      setActiveTaskId(newTask.id);
-    } catch (err) {
-      console.error("Failed to create task:", err);
-      alert(err instanceof Error ? err.message : "Failed to create task");
+      selectTask(newTask.id);
     } finally {
       setIsSubmittingTask(false);
     }
@@ -159,12 +214,12 @@ export default function DashboardPage() {
 
   const handleNewTaskForProject = (repo: SelectedRepoRef) => {
     setSelectedRepo(repo);
-    setActiveTaskId(null);
+    selectTask(null);
     setMobileHistoryOpen(false);
   };
 
   const handleNewTaskGlobal = () => {
-    setActiveTaskId(null);
+    selectTask(null);
     setMobileHistoryOpen(false);
   };
 
@@ -215,15 +270,16 @@ export default function DashboardPage() {
 
   return (
     <div
+      ref={workspaceRef}
       suppressHydrationWarning
-      className="cw-workspace flex h-dvh w-full overflow-hidden bg-background text-foreground"
+      className="cw-workspace flex w-full overflow-hidden bg-background text-foreground"
     >
       {/* Left Side History Panel (Project Stacks like T3 Code) */}
       <ProjectHistoryPanel
         tasks={tasks}
         activeTaskId={activeTaskId}
         onSelectTask={(id) => {
-          setActiveTaskId(id);
+          selectTask(id);
           setMobileHistoryOpen(false);
         }}
         onNewTaskForProject={handleNewTaskForProject}
@@ -289,9 +345,12 @@ export default function DashboardPage() {
 
         {/* Main Canvas Area */}
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {linkedTaskUnavailable && (
+            <p role="status" className="border-b border-line px-4 py-2 text-sm text-zinc-400">This task is unavailable. Check your account or refresh the task list.</p>
+          )}
           {activeTask ? (
             <TaskWorkspace
-              key={activeTask.id}
+              key={activeTask.id + "-" + (activeTask.resumedAt ?? 0)}
               task={activeTask}
               onRefresh={loadTasks}
               onPullRequestAvailable={handlePullRequestAvailable}
@@ -306,6 +365,8 @@ export default function DashboardPage() {
               isSubmitting={isSubmittingTask}
               defaultModel={currentUser?.defaultModel || "codex"}
               defaultAuthMode={currentUser?.defaultAuthMode || "subscription"}
+              settingsOpen={settingsTab !== null}
+              onOpenProviderSettings={() => setSettingsTab("provider")}
               onOpenRepositorySettings={() => setSettingsTab("repositories")}
             />
           )}

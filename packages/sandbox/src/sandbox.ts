@@ -174,6 +174,12 @@ export class SandboxManager {
     await this.sandbox.files.write(normalizedPath, content);
   }
 
+  public async writeFiles(files: { path: string; data: ArrayBuffer }[]): Promise<void> {
+    this.assertActive();
+    const written = await this.sandbox.files.write(files, { user: "user" });
+    if (written.length !== files.length) throw new Error("Incomplete sandbox file upload");
+  }
+
   /**
    * Creates a directory in the microVM.
    */

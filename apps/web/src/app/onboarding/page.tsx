@@ -1,12 +1,13 @@
 "use client";
 
 import { Brand, SiteHeader } from "../../components/Brand";
+import { SubscriptionLogin } from "../../components/SubscriptionLogin";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { useEffect, useState, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { DEFAULT_CLAUDE_MODEL } from "@cloud-worker/shared";
+import { providers, taskProviders } from "../../lib/providers";
+import { DEFAULT_CLAUDE_MODEL, TaskProviderSchema, resolveTaskProvider, type TaskProvider } from "@cloud-worker/shared";
 import type {
-  Harness,
   UserPublicProfile,
   GitHubInstallation,
   GitHubRepository,
@@ -19,10 +20,6 @@ import {
   linkGitHubInstallation,
   saveUserCredentials,
   updateOnboarding,
-  startProviderLoginFlow,
-  fetchProviderFlowStatus,
-  cancelProviderLoginFlow,
-  type ProviderAuthFlow,
 } from "../../lib/api";
 import {
   Terminal,
@@ -35,7 +32,6 @@ import {
   RefreshCw,
   AlertCircle,
   Server,
-  Copy,
   ExternalLink,
 } from "lucide-react";
 
@@ -85,25 +81,12 @@ function OnboardingWizard() {
   const [justLinked, setJustLinked] = useState(false);
 
   // Step 3 state: Agent Credentials
-  const [selectedProvider, setSelectedProvider] = useState<Harness>("codex");
-  const [codexAuthMode, setCodexAuthMode] = useState<"subscription" | "api_key">("subscription");
-  const authMode = selectedProvider === "claude" ? "api_key" : codexAuthMode;
+  const [selectedProvider, setSelectedProvider] = useState<TaskProvider>("codex");
+  const [authMode, setAuthMode] = useState<"subscription" | "api_key">("subscription");
   const [credentialValue, setCredentialValue] = useState("");
   const [savingCredentials, setSavingCredentials] = useState(false);
   const [credentialError, setCredentialError] = useState<string | null>(null);
-  const [activeFlow, setActiveFlow] = useState<ProviderAuthFlow | null>(null);
-  const [isStartingFlow, setIsStartingFlow] = useState(false);
   const [showManualPaste, setShowManualPaste] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
-
-  const handleCopyCode = useCallback((code: string) => {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      navigator.clipboard.writeText(code);
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 2000);
-    }
-  }, []);
-
   // Finish onboarding and redirect to dashboard
   const finishOnboarding = useCallback(async () => {
     if (typeof window !== "undefined") {
@@ -114,12 +97,9 @@ function OnboardingWizard() {
     try {
       await updateOnboarding({
         onboardingCompleted: true,
-        defaultModel:
-          selectedProvider === "claude"
-            ? DEFAULT_CLAUDE_MODEL
-            : selectedProvider === "antigravity"
-              ? "antigravity"
-              : "codex",
+        defaultModel: selectedProvider === "claude"
+          ? authMode === "subscription" ? "claude-code/sonnet" : DEFAULT_CLAUDE_MODEL
+          : selectedProvider,
         defaultAuthMode: selectedProvider === "antigravity" ? undefined : authMode,
       });
     } catch (err) {
@@ -197,13 +177,9 @@ function OnboardingWizard() {
           }
 
           setCurrentUser(user);
-          if (user.defaultModel === "antigravity") {
-            setSelectedProvider("antigravity");
-          } else if (user.defaultModel?.includes("claude")) {
-            setSelectedProvider("claude");
-          } else if (user.defaultAuthMode) {
-            setCodexAuthMode(user.defaultAuthMode);
-          }
+          const provider = resolveTaskProvider(user.defaultModel);
+          setSelectedProvider(provider);
+          setAuthMode(user.defaultAuthMode);
 
           setCurrentStep(initialStep);
           if (typeof window !== "undefined") {
@@ -262,69 +238,13 @@ function OnboardingWizard() {
     };
   }, [currentStep, refreshGitHubState]);
 
-  // Polling for active onboarding login flow
-  useEffect(() => {
-    if (!activeFlow || activeFlow.phase === "succeeded" || activeFlow.phase === "failed" || activeFlow.phase === "cancelled") {
-      return;
-    }
-
-    const flowId = activeFlow.id;
-    let ignore = false;
-    const interval = setInterval(async () => {
-      try {
-        const { flow } = await fetchProviderFlowStatus(flowId);
-        if (ignore) return;
-        setActiveFlow(flow);
-        if (flow.phase === "succeeded") {
-          clearInterval(interval);
-          await finishOnboarding();
-        } else if (flow.phase === "failed") {
-          clearInterval(interval);
-          setCredentialError(flow.error || "Authentication failed or timed out.");
-        }
-      } catch {
-        // Ignore polling errors
-      }
-    }, 2000);
-
-    return () => {
-      ignore = true;
-      clearInterval(interval);
-    };
-  }, [activeFlow, finishOnboarding]);
-
-  const handleStartSignIn = async () => {
-    setCredentialError(null);
-    setIsStartingFlow(true);
-    try {
-      const { flow } = await startProviderLoginFlow("codex");
-      setActiveFlow(flow);
-      if (flow.authorizationUrl && typeof window !== "undefined") {
-        window.open(flow.authorizationUrl, "_blank", "noopener,noreferrer");
-      }
-    } catch (err) {
-      setCredentialError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsStartingFlow(false);
-    }
-  };
-
-  const handleCancelFlow = async () => {
-    if (!activeFlow) return;
-    setActiveFlow(null);
-    try {
-      await cancelProviderLoginFlow(activeFlow.id);
-    } catch {
-      // The server also expires pending flows.
-    }
-  };
-
-  const selectProvider = (provider: Harness) => {
+  const selectProvider = (provider: TaskProvider) => {
     if (provider === selectedProvider) return;
     setSelectedProvider(provider);
     setCredentialValue("");
     setCredentialError(null);
-    void handleCancelFlow();
+    setAuthMode("subscription");
+    setShowManualPaste(false);
   };
 
   // Handle saving credentials in Step 3
@@ -332,16 +252,7 @@ function OnboardingWizard() {
     e.preventDefault();
     setCredentialError(null);
 
-    if (selectedProvider === "antigravity") {
-      setSavingCredentials(true);
-      try {
-        await finishOnboarding();
-      } finally {
-        setSavingCredentials(false);
-      }
-      return;
-    }
-
+    if (selectedProvider === "antigravity" || (authMode === "subscription" && selectedProvider !== "codex")) return;
     if (!credentialValue.trim()) {
       setCredentialError(authMode === "api_key" ? "Enter your API key." : "Enter your session JSON.");
       return;
@@ -350,9 +261,9 @@ function OnboardingWizard() {
     setSavingCredentials(true);
     try {
       const credential = credentialValue.trim();
-      await saveUserCredentials(selectedProvider === "claude"
-        ? { provider: "claude", authMode: "api_key", credential }
-        : { provider: "codex", authMode: codexAuthMode, credential });
+      await saveUserCredentials(selectedProvider !== "codex"
+        ? { provider: selectedProvider, authMode: "api_key", credential }
+        : { provider: "codex", authMode, credential });
       await finishOnboarding();
     } catch (err) {
       setCredentialError(err instanceof Error ? err.message : "Failed to save credentials.");
@@ -384,9 +295,9 @@ function OnboardingWizard() {
         <Brand />
 
         {currentUser && (
-          <div className="flex items-center gap-2 text-xs text-zinc-400">
-            <span>Signed in as</span>
-            <span className="font-mono text-zinc-200">{currentUser.username}</span>
+          <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-400">
+            <span className="hidden shrink-0 sm:inline">Signed in as</span>
+            <span className="truncate font-mono text-zinc-200" title={currentUser.username}>{currentUser.username}</span>
           </div>
         )}
       </SiteHeader>
@@ -478,7 +389,7 @@ function OnboardingWizard() {
                     CLI agent harnesses
                   </h2>
                   <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                    Runs Codex, Claude Agent, or Google Antigravity inside the VM using saved provider credentials or per-task Google sign-in.
+                    Runs OpenAI Codex or Claude Agent inside the VM with the credentials you connect.
                   </p>
                 </div>
               </div>
@@ -489,16 +400,16 @@ function OnboardingWizard() {
                 </div>
                 <div>
                   <h2 className="text-xs font-semibold text-zinc-200">
-                    Live stream & pull request
+                    Review your changes
                   </h2>
                   <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                    Inspect terminal logs and diffs in real time, then review the automated GitHub pull request.
+                    Inspect the saved diff, ask for edits, and create a pull request when you’re ready.
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap justify-end gap-3 pt-4 border-t border-zinc-900">
+            <div className="flex justify-end pt-4 border-t border-zinc-900">
               <button
                 type="button"
                 onClick={() => goToStep(2)}
@@ -640,10 +551,10 @@ function OnboardingWizard() {
           <div className="space-y-6">
             <div className="space-y-2">
               <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">
-                Configure your default agent and credentials
+                Choose your default provider
               </h1>
               <p className="text-sm text-zinc-400 max-w-2xl leading-relaxed">
-                Connect Codex or Claude Agent with saved credentials, or select Google Antigravity and sign in to Google for each task.
+                You can connect more accounts later in Settings → Provider.
               </p>
             </div>
 
@@ -656,108 +567,34 @@ function OnboardingWizard() {
               )}
 
               {/* Provider Selection */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <button
-                  type="button"
-                  onClick={() => selectProvider("codex")}
-                  disabled={isStartingFlow}
-                  className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                    selectedProvider === "codex"
-                      ? "border-blue-500/80 bg-zinc-900/90 shadow-xs"
-                      : "border-zinc-800 bg-zinc-950 hover:bg-zinc-900/50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {TaskProviderSchema.options.map((provider) => (
+                  <button
+                    key={provider}
+                    type="button"
+                    aria-pressed={selectedProvider === provider}
+                    onClick={() => selectProvider(provider)}
+                    disabled={savingCredentials}
+                    className="p-4 rounded-xl border border-zinc-800 bg-zinc-950 text-left cursor-pointer hover:bg-zinc-900/50 aria-pressed:border-blue-500 aria-pressed:bg-zinc-900"
+                  >
                     <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                      <ProviderIcon provider="codex" size={20} />
-                      OpenAI Codex CLI
+                      <ProviderIcon provider={provider} size={20} />
+                      {taskProviders[provider].name}
+                      {selectedProvider === provider && <Check className="ml-auto size-4 text-blue-400" />}
                     </span>
-                    {selectedProvider === "codex" && (
-                      <span className="h-2 w-2 rounded-full bg-blue-400" />
-                    )}
-                  </div>
-                  <p className="text-xs text-zinc-400 leading-relaxed">
-                    Runs tasks with the Codex CLI. Works with ChatGPT Plus, Pro, and Team plans.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => selectProvider("claude")}
-                  disabled={isStartingFlow}
-                  className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                    selectedProvider === "claude"
-                      ? "border-blue-500/80 bg-zinc-900/90 shadow-xs"
-                      : "border-zinc-800 bg-zinc-950 hover:bg-zinc-900/50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                      <ProviderIcon provider="claude" size={20} />
-                      Claude Agent
-                    </span>
-                    {selectedProvider === "claude" && (
-                      <span className="h-2 w-2 rounded-full bg-blue-400" />
-                    )}
-                  </div>
-                  <p className="text-xs text-zinc-400 leading-relaxed">
-                    Runs tasks with the Claude Agent SDK and bills usage to your Claude Console account.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => selectProvider("antigravity")}
-                  disabled={isStartingFlow}
-                  className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                    selectedProvider === "antigravity"
-                      ? "border-blue-500/80 bg-zinc-900/90 shadow-xs"
-                      : "border-zinc-800 bg-zinc-950 hover:bg-zinc-900/50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                      <ProviderIcon provider="antigravity" size={20} />
-                      Google Antigravity
-                    </span>
-                    {selectedProvider === "antigravity" && (
-                      <span className="h-2 w-2 rounded-full bg-blue-400" />
-                    )}
-                  </div>
-                  <p className="text-xs text-zinc-400 leading-relaxed">
-                    Uses your Google account without saving keys here. Sign in again each time you start an Antigravity task.
-                  </p>
-                </button>
+                    <span className="mt-2 block text-xs text-zinc-400 leading-relaxed">{taskProviders[provider].tagline}</span>
+                  </button>
+                ))}
               </div>
 
-              {selectedProvider !== "antigravity" && (
-                <p className="text-xs text-zinc-400">
-                  Choosing <span className="text-zinc-200 font-medium">Google Antigravity</span> on any task later requires signing in to Google for each new task.
-                </p>
-              )}
-
               {/* Auth Mode Toggle */}
+              {selectedProvider === "antigravity" ? (
+                <p className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 text-xs text-zinc-400">
+                  Google Antigravity prompts you for a one-time code when a new task starts.
+                </p>
+              ) : (
               <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
-                {selectedProvider === "antigravity" ? (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-xs font-semibold text-zinc-200">
-                        Per-task Google sign-in
-                      </h2>
-                      <span className="text-[11px] font-mono text-blue-400">
-                        No saved credentials
-                      </span>
-                    </div>
-                    <p className="text-xs text-zinc-400 leading-relaxed">
-                      Antigravity does not store credentials during onboarding. Every time you select Antigravity for a task, you will open a Google sign-in link and paste the one-time code to authorize that sandbox.
-                    </p>
-                    <p className="text-[11px] text-zinc-500 leading-relaxed">
-                      Tasks use your personal Antigravity quota, and Google may ask you to verify your account before running a turn.
-                    </p>
-                  </div>
-                ) : (<>
-                {selectedProvider === "codex" && (
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-xs font-semibold text-zinc-200">
                       Authentication style
@@ -770,7 +607,7 @@ function OnboardingWizard() {
                   <div className="flex rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-xs">
                     <button
                       type="button"
-                      onClick={() => setCodexAuthMode("subscription")}
+                      onClick={() => { setCredentialValue(""); setCredentialError(null); setAuthMode("subscription"); }}
                       className={`px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
                         authMode === "subscription"
                           ? "bg-zinc-800 text-zinc-100 shadow-xs"
@@ -781,7 +618,7 @@ function OnboardingWizard() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setCodexAuthMode("api_key")}
+                      onClick={() => { setCredentialValue(""); setCredentialError(null); setAuthMode("api_key"); }}
                       className={`px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer ${
                         authMode === "api_key"
                           ? "bg-zinc-800 text-zinc-100 shadow-xs"
@@ -792,97 +629,11 @@ function OnboardingWizard() {
                     </button>
                   </div>
                 </div>
-                )}
 
                 {authMode === "subscription" ? (
                   <div className="space-y-4 pt-2">
-                    {/* 2. Interactive Browser Sign-In Card */}
-                    {!activeFlow ? (
-                      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
-                        <span className="text-xs font-semibold text-zinc-200">
-                          Browser Sign-In Flow
-                        </span>
-                        <p className="text-xs text-zinc-400 leading-relaxed">
-                          Opens the OpenAI sign-in page. Approve there and this page continues on its own.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={handleStartSignIn}
-                          disabled={isStartingFlow}
-                          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-900 text-xs font-semibold cursor-pointer transition-colors shadow-xs disabled:opacity-50"
-                        >
-                          {isStartingFlow ? (
-                            <>
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              <span>Initiating sign-in...</span>
-                            </>
-                          ) : (
-                            <>
-                              <ExternalLink className="h-3.5 w-3.5" />
-                              <span>Sign in with ChatGPT</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    ) : (
-                      /* Active Flow Progress Card */
-                      <div className="rounded-xl border border-blue-500/40 bg-zinc-900/90 p-4 space-y-3 shadow-lg">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <Loader2 className="h-4 w-4 text-blue-400 animate-spin" />
-                            <span className="text-xs font-semibold text-zinc-200">
-                              {activeFlow.phase === "waiting_for_user" ? "Waiting for authorization" : "Connecting..."}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={handleCancelFlow}
-                            className="text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-
-                        {activeFlow.userCode && (
-                          <div className="p-3 bg-black/60 rounded-lg border border-zinc-800 space-y-2">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[11px] font-medium text-zinc-400">One-time confirmation code</span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyCode(activeFlow.userCode!)}
-                                className="flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 cursor-pointer"
-                              >
-                                {copiedCode ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                                <span>{copiedCode ? "Copied" : "Copy code"}</span>
-                              </button>
-                            </div>
-                            <div className="text-center font-mono text-xl tracking-widest text-blue-300 font-bold py-1 bg-zinc-900/80 rounded border border-blue-500/20">
-                              {activeFlow.userCode}
-                            </div>
-                          </div>
-                        )}
-
-                        {activeFlow.authorizationUrl && (
-                          <div className="flex items-center gap-2">
-                            <a
-                              href={activeFlow.authorizationUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition-colors cursor-pointer shadow-xs shadow-blue-500/20"
-                            >
-                              <span>Open Authorization Page</span>
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
-                          </div>
-                        )}
-
-                        <p className="text-[11px] text-zinc-400 text-center">
-                          Open the link, enter the code, and approve. This page continues on its own.
-                        </p>
-                      </div>
-                    )}
-
-                    {/* 3. Collapsible Manual Paste Fallback */}
+                    <SubscriptionLogin key={selectedProvider} provider={selectedProvider} onConnected={finishOnboarding} />
+                    {selectedProvider === "codex" && (
                     <div className="pt-2 border-t border-zinc-800/60">
                       <button
                         type="button"
@@ -909,7 +660,7 @@ function OnboardingWizard() {
                             value={credentialValue}
                             onChange={(e) => setCredentialValue(e.target.value)}
                             placeholder="Paste contents of ~/.codex/auth.json..."
-                            className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden resize-none leading-relaxed"
+                            className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-base font-mono text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden resize-none leading-relaxed sm:text-xs"
                           />
                           <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 space-y-1.5">
                             <p className="text-xs font-medium text-zinc-300">
@@ -933,24 +684,21 @@ function OnboardingWizard() {
                         </div>
                       )}
                     </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-3 pt-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor="api-key-input" className="block text-xs font-medium text-zinc-300">
-                        {selectedProvider === "codex" ? "OpenAI API Key" : "Anthropic API Key"}
+                        {providers[selectedProvider].name} API key
                       </label>
                       <a
-                        href={
-                          selectedProvider === "codex"
-                            ? "https://platform.openai.com/api-keys"
-                            : "https://platform.claude.com/settings/keys"
-                        }
+                        href={providers[selectedProvider].keyUrl}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 transition-colors"
                       >
-                        <span>Get key</span>
+                        <span>{providers[selectedProvider].keyLink}</span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     </div>
@@ -959,16 +707,17 @@ function OnboardingWizard() {
                       type="password"
                       value={credentialValue}
                       onChange={(e) => setCredentialValue(e.target.value)}
-                      placeholder={selectedProvider === "codex" ? "sk-proj-..." : "sk-ant-api03-..."}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden"
+                      autoComplete="off"
+                      placeholder={providers[selectedProvider].keyPlaceholder}
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-base font-mono text-zinc-200 placeholder-zinc-500 focus:border-blue-500 focus:outline-hidden sm:text-xs"
                     />
                     <p className="text-[11px] text-zinc-500">
-                      Pay-per-use key, billed to that {selectedProvider === "codex" ? "OpenAI" : "Anthropic"} account.
+                      {providers[selectedProvider].keyHint}
                     </p>
                   </div>
                 )}
-                </>)}
               </div>
+              )}
 
               <div className="flex items-center justify-between pt-4 border-t border-zinc-900">
                 <button
@@ -985,11 +734,12 @@ function OnboardingWizard() {
                     onClick={finishOnboarding}
                     className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
                   >
-                    Configure credentials later
+                    {selectedProvider === "antigravity" ? "Open workspace" : "Configure credentials later"}
                   </button>
+                  {selectedProvider !== "antigravity" && (authMode === "api_key" || (selectedProvider === "codex" && showManualPaste)) && (
                   <button
                     type="submit"
-                    disabled={savingCredentials || (selectedProvider !== "antigravity" && !credentialValue.trim())}
+                    disabled={savingCredentials || !credentialValue.trim()}
                     className="cw-button cw-button-primary"
                   >
                     {savingCredentials ? (
@@ -1004,6 +754,7 @@ function OnboardingWizard() {
                       </>
                     )}
                   </button>
+                  )}
                 </div>
               </div>
             </form>

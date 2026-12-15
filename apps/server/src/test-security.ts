@@ -31,8 +31,9 @@ import { DirectTaskQueue } from "./queue/task-queue.ts";
 import { TaskWorker } from "./queue/task-worker.ts";
 import { createServer } from "./server.ts";
 import { createSessionToken } from "./security/session.ts";
+import { DEFAULT_OPENCODE_MODEL, TaskSchema } from "@cloud-worker/shared";
+import { OpenCodeInferenceProxy } from "./auth/opencode-inference-proxy.ts";
 import { encryptCredential, decryptCredential } from "./security/crypto.ts";
-import { TaskSchema } from "@cloud-worker/shared";
 import { z } from "zod";
 
 describe("Phase 6 Security & Hardening Controls", () => {
@@ -70,7 +71,7 @@ describe("Phase 6 Security & Hardening Controls", () => {
       expect(created.status).toBe(201);
       const { task } = z.object({ task: TaskSchema }).parse(await created.json());
       expect(enqueued).toEqual([task.id]);
-      expect((await repo.getTask(task.id))?.harness).toBe("antigravity");
+      expect((await repo.getTask(task.id))?.model).toBe("antigravity");
 
       const authUrl = new URL(`/api/tasks/${task.id}/antigravity-auth`, server.url);
       expect((await fetch(authUrl)).status).toBe(401);
@@ -95,6 +96,54 @@ describe("Phase 6 Security & Hardening Controls", () => {
       expect((await repo.getLogs(task.id)).at(-1)).toMatchObject({ type: "status", status: "cancelled" });
     } finally {
       server.stop();
+    }
+  });
+
+  it("connects only the session owner's Go account and requires a linked repository for tasks", async () => {
+    const repo = new MemoryTaskRepository();
+    await repo.upsertUser({
+      id: "go-owner", githubId: 12, username: "setup-tester", email: "owner@example.test", avatarUrl: "",
+      defaultModel: "codex", defaultAuthMode: "subscription", onboardingCompleted: true,
+    });
+    const eventBus = new MemoryEventBus();
+    let enqueued = 0;
+    const queue = { enqueue: async () => { enqueued++; }, cancel: async () => false, close: async () => {} };
+    const openCodeProxy = new OpenCodeInferenceProxy(new URL("https://worker.example"), async (_url, options) =>
+      new Response(null, { status: new Headers(options.headers).get("authorization") === "Bearer oc_sk_owner" ? 200 : 403 }),
+    );
+    const server = createServer({
+      port: 0, repo, eventBus, queue, openCodeProxy, tokenManager: fakeSetupTokenManager(),
+      fetchProviderModels: async (_url, init) => {
+        expect(new Headers(init.headers).get("authorization")).toMatch(/^Bearer oc_sk_(owner|no_plan)$/);
+        const kimi = { id: "kimi-k3", name: "Kimi K3", type: "chat", capabilities: { tools: { supported: true } } };
+        return Response.json({ "opencode-go": { models: { kimi } } });
+      },
+    });
+    const headersFor = (sub: string, githubId: number) => ({
+      Authorization: `Bearer ${createSessionToken({ sub, username: "setup-tester", githubId, email: "owner@example.test", avatarUrl: "" })}`,
+      "Content-Type": "application/json",
+    });
+    const owner = headersFor("go-owner", 12);
+    const other = headersFor("go-other", 14);
+    const post = (path: string, headers: ReturnType<typeof headersFor>, body: unknown) =>
+      fetch(new URL(path, server.url), { method: "POST", headers, body: JSON.stringify(body) });
+    const credentials = { provider: "opencode", authMode: "api_key", credential: "oc_sk_owner", userId: "go-other" };
+    const task = { repo: { owner: "example", repo: "private", installationId: 322 }, model: DEFAULT_OPENCODE_MODEL, prompt: "Update the README" };
+    try {
+      expect((await post("/api/user/credentials", owner, { ...credentials, credential: "oc_sk_no_plan" })).status).toBe(400);
+      expect(await repo.getAuthSessionRecord("opencode", "go-owner")).toBeNull();
+      expect((await post("/api/user/credentials", owner, credentials)).status).toBe(200);
+      expect(await repo.getAuthSession("opencode", "go-owner")).toBe("oc_sk_owner");
+      expect(await repo.getAuthSessionRecord("opencode", "go-other")).toBeNull();
+
+      expect((await post("/api/tasks", other, task)).status).toBe(400);
+      expect((await post("/api/tasks", owner, { ...task, model: "opencode/big-pickle" })).status).toBe(400);
+      expect((await post("/api/tasks", owner, { ...task, repo: { ...task.repo, installationId: undefined } })).status).toBe(400);
+      expect((await post("/api/tasks", owner, task)).status).toBe(201);
+      expect(enqueued).toBe(1);
+    } finally {
+      server.stop();
+      await eventBus.close();
     }
   });
 
@@ -398,10 +447,6 @@ describe("Phase 6 Security & Hardening Controls", () => {
       const repo = await createTaskRepository();
       expect(repo).toBeInstanceOf(MemoryTaskRepository);
       await repo.close();
-
-      const malformedUrlRepo = await createTaskRepository("postgres://[");
-      expect(malformedUrlRepo).toBeInstanceOf(MemoryTaskRepository);
-      await malformedUrlRepo.close();
     } finally {
       process.env.NODE_ENV = previousNodeEnv;
       if (previousDbUrl === undefined) delete process.env.DATABASE_URL;

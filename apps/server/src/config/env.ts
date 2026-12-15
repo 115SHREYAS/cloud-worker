@@ -43,6 +43,9 @@ export const EnvironmentSchema = z.object({
   GITHUB_CLIENT_SECRET: z.string().optional(),
   GITHUB_APP_SLUG: z.string().optional(),
   APP_URL: z.string().optional(),
+  WEB_PUSH_SUBJECT: z.string().regex(/^(mailto:|https:\/\/).+/).optional(),
+  WEB_PUSH_PUBLIC_KEY: z.string().regex(/^B[A-Za-z0-9_-]{86}$/).optional(),
+  WEB_PUSH_PRIVATE_KEY: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
   CORS_ORIGIN: z.string().optional(),
   SESSION_SECRET: z.string().optional(),
   ENCRYPTION_KEY: z.string().optional(),
@@ -51,6 +54,11 @@ export const EnvironmentSchema = z.object({
   CLAUDE_PROXY_URL: z.string().url().refine(
     (value) => URL.parse(value)?.protocol === "https:",
     "Claude proxy URL must use HTTPS",
+  ).optional(),
+  OPENCODE_E2B_TEMPLATE: z.string().trim().min(1).optional(),
+  OPENCODE_PROXY_URL: z.string().url().refine(
+    (value) => URL.parse(value)?.protocol === "https:",
+    "OpenCode proxy URL must use HTTPS",
   ).optional(),
   MAX_TASK_DURATION_MS: z.coerce.number().int().positive().default(900_000), // 15 minutes
   MAX_TOOL_ITERATIONS: z.coerce.number().int().positive().default(50),

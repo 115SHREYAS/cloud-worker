@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { GitHubInstallation, GitHubRepository } from "@cloud-worker/shared";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { fetchGitHubInstallations, fetchGitHubRepositories, fetchGitHubStatus } from "../lib/api";
-import { GitHubLogo } from "./Brand";
 
 type RepositorySettings =
   | { kind: "loading" }
@@ -65,21 +64,15 @@ export function RepositorySettings({
   }, [refresh, onRepositoriesChange]);
 
   return (
-    <section className="space-y-4 p-5 sm:p-6" aria-labelledby="repository-settings-title">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 id="repository-settings-title" className="text-sm font-semibold text-zinc-100">Repositories</h3>
-          <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-            Grant the Cloud Worker GitHub App access to the repositories you want to use.
-          </p>
-        </div>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-medium text-foreground">GitHub access</h4>
         <button
           type="button"
           onClick={refreshRepositories}
           disabled={connection.kind === "loading"}
-          className="cw-button cw-button-secondary"
+          className="cw-button cw-button-secondary text-xs"
         >
-          <RefreshCw size={14} className={connection.kind === "loading" ? "animate-spin" : undefined} />
           Refresh
         </button>
       </div>
@@ -104,27 +97,26 @@ export function RepositorySettings({
               href={`${connection.installUrl}?${new URLSearchParams({ state: userId })}`}
               target="_blank"
               rel="noreferrer"
-              className="cw-button cw-button-primary"
+              className="cw-button cw-button-primary text-xs"
             >
-              <GitHubLogo />
               Connect GitHub repositories
-              <ExternalLink size={14} />
+              <ExternalLink aria-hidden="true" size={13} />
             </a>
           )}
 
           {connection.installations.length > 0 && (
-            <ul aria-label="GitHub installations" className="divide-y divide-line rounded-lg border border-line bg-panel">
+            <ul aria-label="GitHub installations" className="cw-settings-list">
               {connection.installations.map((installation) => (
-                <li key={installation.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                  <span className="break-all text-sm text-zinc-200">{installation.accountLogin}</span>
+                <li key={installation.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-4">
+                  <span className="min-w-0 break-words text-sm text-foreground">{installation.accountLogin}</span>
                   <a
                     href={`https://github.com/settings/installations/${installation.id}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="cw-button cw-button-secondary"
+                    className="cw-button cw-button-secondary text-xs"
                   >
                     Manage access
-                    <ExternalLink size={14} />
+                    <ExternalLink aria-hidden="true" size={13} />
                   </a>
                 </li>
               ))}
@@ -133,10 +125,10 @@ export function RepositorySettings({
 
           {connection.repositories.length > 0 ? (
             <div className="space-y-2">
-              <h4 className="text-xs font-medium text-zinc-300">Available repositories ({connection.repositories.length})</h4>
-              <ul className="max-h-56 overflow-y-auto divide-y divide-line rounded-lg border border-line">
+              <h4 className="text-sm font-medium text-foreground">Available repositories <span className="ml-1 text-xs font-normal text-zinc-400">{connection.repositories.length}</span></h4>
+              <ul className="cw-settings-list">
                 {connection.repositories.map((repository) => (
-                  <li key={repository.id} className="px-3 py-2 text-sm break-all text-zinc-300">{repository.fullName}</li>
+                  <li key={repository.id} className="break-words px-3 py-2.5 font-mono text-xs text-zinc-300 sm:px-4">{repository.fullName}</li>
                 ))}
               </ul>
             </div>
@@ -149,6 +141,6 @@ export function RepositorySettings({
           )}
         </>
       )}
-    </section>
+    </div>
   );
 }

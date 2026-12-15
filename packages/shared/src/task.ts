@@ -1,4 +1,12 @@
 import { z } from "zod";
+import { ConnectedProviderSchema, type ConnectedProvider } from "./user";
+import { McpGrantsSchema } from "./mcp";
+
+export const OPENCODE_GO_MODEL = "kimi-k3";
+export const DEFAULT_OPENCODE_MODEL = `opencode-go/${OPENCODE_GO_MODEL}`;
+export const ANTIGRAVITY_MODEL = "antigravity";
+export const TaskProviderSchema = z.enum([...ConnectedProviderSchema.options, ANTIGRAVITY_MODEL]);
+export type TaskProvider = z.infer<typeof TaskProviderSchema>;
 
 export const TaskStatusSchema = z.enum([
   "pending",
@@ -33,19 +41,10 @@ export type RepoRef = z.infer<typeof RepoRefSchema>;
 export const ReasoningEffortSchema = z.enum(["none", "low", "medium", "high"]);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
-export const HarnessSchema = z.enum(["codex", "claude", "antigravity"]);
-export type Harness = z.infer<typeof HarnessSchema>;
-
-export function getHarnessForModel(model: string): Harness {
-  const normalized = model.toLowerCase();
-  if (normalized === "antigravity") return "antigravity";
-  return normalized.includes("claude") || normalized.includes("anthropic") ? "claude" : "codex";
-}
-
 export interface ModelOption {
   id: string;
   name: string;
-  provider: Harness;
+  provider: TaskProvider;
   description: string;
   supportsReasoning: boolean;
   defaultEffort?: ReasoningEffort;
@@ -54,6 +53,21 @@ export interface ModelOption {
 }
 
 export const DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5";
+
+export const ClaudeCodeModelSchema = z.enum(["claude-code/sonnet", "claude-code/opus", "claude-code/haiku"]);
+export const CLAUDE_CODE_MODELS: ModelOption[] = ClaudeCodeModelSchema.options.map((id) => {
+  const alias = id.slice("claude-code/".length);
+  const name = "Claude " + alias.charAt(0).toUpperCase() + alias.slice(1);
+  return { id, name, provider: "claude", description: name, badge: "Subscription", supportsReasoning: false };
+});
+
+// Keep the billing route in the persisted task ID, even for models also
+// offered directly by Anthropic or OpenAI.
+export const OpenCodeModelSchema = z.string().regex(/^opencode(-go)?\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/)
+  .transform((id) => ({
+    go: id.startsWith("opencode-go/"),
+    model: id.slice(id.indexOf("/") + 1),
+  }));
 
 export const AVAILABLE_MODELS: ModelOption[] = [
   // OpenAI Codex models
@@ -158,6 +172,22 @@ export const AVAILABLE_MODELS: ModelOption[] = [
     badge: "API Key",
     requiresApiKey: true,
   },
+  {
+    id: DEFAULT_OPENCODE_MODEL,
+    name: "Kimi K3",
+    provider: "opencode",
+    description: "Coding model using your OpenCode Go plan",
+    supportsReasoning: false,
+    requiresApiKey: true,
+  },
+  {
+    id: ANTIGRAVITY_MODEL,
+    name: "Antigravity default",
+    provider: "antigravity",
+    description: "Use Google Antigravity's default model with per-task Google sign-in.",
+    supportsReasoning: false,
+  },
+
   // Claude API models
   {
     id: DEFAULT_CLAUDE_MODEL,
@@ -186,14 +216,14 @@ export const AVAILABLE_MODELS: ModelOption[] = [
     defaultEffort: "medium",
     requiresApiKey: true,
   },
-  {
-    id: "antigravity",
-    name: "Antigravity default",
-    provider: "antigravity",
-    description: "Use Google Antigravity's default model. Sign in to Google for each new task.",
-    supportsReasoning: false,
-  },
 ];
+
+export function resolveTaskProvider(model: string): TaskProvider {
+  const id = model.toLowerCase();
+  if (id === ANTIGRAVITY_MODEL) return "antigravity";
+  if (id.startsWith("opencode")) return "opencode";
+  return id.includes("claude") || id.includes("anthropic") ? "claude" : "codex";
+}
 
 export function resolveClaudeModel(model: string): string {
   switch (model.toLowerCase()) {
@@ -210,7 +240,7 @@ export function resolveClaudeModel(model: string): string {
   }
 }
 
-export function getSubscriptionModels(provider?: "codex" | "claude"): ModelOption[] {
+export function getSubscriptionModels(provider?: ConnectedProvider): ModelOption[] {
   return AVAILABLE_MODELS.filter((m) => {
     if (m.provider === "antigravity") return false;
     if (provider && m.provider !== provider) return false;
@@ -219,7 +249,7 @@ export function getSubscriptionModels(provider?: "codex" | "claude"): ModelOptio
 }
 
 export function getAvailableModels(
-  provider?: Harness,
+  provider?: TaskProvider,
   hasApiKey = false,
 ): ModelOption[] {
   return AVAILABLE_MODELS.filter((m) => {
@@ -230,14 +260,21 @@ export function getAvailableModels(
 }
 
 export const CreateTaskInputSchema = z.object({
+  mcpServers: McpGrantsSchema.optional(),
   repo: RepoRefSchema,
   prompt: z.string().min(5, "Prompt must be at least 5 characters long"),
-  model: z.string().default("codex"),
-  harness: HarnessSchema.optional(),
+  model: z.string().default("codex").refine(
+    (model) => resolveTaskProvider(model) !== "opencode" || OpenCodeModelSchema.safeParse(model).success,
+    "Select an OpenCode model from your workspace.",
+  ).refine(
+    (model) => !model.startsWith("claude-code/") || ClaudeCodeModelSchema.safeParse(model).success,
+    "Choose a Claude Code model.",
+  ),
+  harness: TaskProviderSchema.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
-}).transform((input) => {
-  if ((input.harness ?? getHarnessForModel(input.model)) !== "antigravity") return input;
-  return { ...input, harness: "antigravity" as const, model: "antigravity", reasoningEffort: undefined };
+}).transform(({ harness, ...input }) => {
+  if (harness !== "antigravity" && resolveTaskProvider(input.model) !== "antigravity") return input;
+  return { ...input, model: ANTIGRAVITY_MODEL, reasoningEffort: undefined };
 });
 
 export type CreateTaskInput = z.infer<typeof CreateTaskInputSchema>;
@@ -251,17 +288,53 @@ export const TokenUsageSchema = z.object({
 
 export type TokenUsage = z.infer<typeof TokenUsageSchema>;
 
+const GitSha = z.string().regex(/^[a-f0-9]{40}$/);
+
+export const BranchReviewSchema = z.object({
+  revision: z.string().uuid(),
+  turn: z.number().int().positive(),
+  head: GitSha.optional(),
+  mergeBase: GitSha.optional(),
+  pushedHead: GitSha.optional(),
+  delivery: z.enum(["pending", "pushed", "local", "failed"]),
+  problem: z.string().optional(),
+  complete: z.boolean(),
+  hasChanges: z.boolean(),
+  title: z.string(),
+  body: z.string(),
+  publishingUntil: z.number().optional(),
+});
+export type BranchReview = z.infer<typeof BranchReviewSchema>;
+
+export const ReviewActionSchema = z.object({
+  revision: z.string().uuid(),
+  head: GitSha,
+});
+export const ResumeTaskSchema = ReviewActionSchema.extend({
+  prompt: z.string().trim().min(1).max(32000),
+  updatePullRequest: z.boolean().optional(),
+}).strict();
+export const PublishReviewSchema = ReviewActionSchema.extend({
+  title: z.string().trim().min(1).max(256),
+  body: z.string().max(60000),
+  draft: z.boolean(),
+  finishSession: z.boolean(),
+}).strict();
+export type PublishReview = z.infer<typeof PublishReviewSchema>;
+
 export const TaskSchema = z.object({
+  mcpServers: McpGrantsSchema.optional(),
   id: z.string(),
   status: TaskStatusSchema,
   repo: RepoRefSchema,
   prompt: z.string(),
   model: z.string(),
-  harness: HarnessSchema.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
   workingBranch: z.string(),
   sandboxId: z.string().optional(),
   pullRequestUrl: z.string().url().optional(),
+  review: BranchReviewSchema.optional(),
+  resumedAt: z.number().optional(),
   diff: z.string().optional(),
   tokenUsage: TokenUsageSchema.optional(),
   error: z.string().optional(),

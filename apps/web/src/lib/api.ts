@@ -1,5 +1,9 @@
+import { AntigravityVerificationChallengeSchema, ProviderAuthFlowSchema, SkillListSchema, type ProviderAuthFlow, type SkillChange } from "@cloud-worker/shared";
+import { MCP_SELECTION_CHANGED, McpLibrarySchema, McpDiscoverySchema, type McpChange, type McpDiscovery, type McpLibrary } from "@cloud-worker/shared";
 import type {
   CreateTaskInput,
+  PublishReview,
+  BranchReview,
   Task,
   StreamEvent,
   GitHubInstallation,
@@ -9,13 +13,62 @@ import type {
   UpdateOnboardingInput,
   UserSettings,
   ModelOption,
-  Harness,
+  ConnectedProvider,
+  TaskProvider,
   AntigravityAuthChallenge,
   AntigravityVerificationChallenge,
+  DevicePushRequest,
 } from "@cloud-worker/shared";
-import { AntigravityVerificationChallengeSchema } from "@cloud-worker/shared";
+import { getDeviceSubscription } from "./pwa";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
+
+export async function getPushPublicKey(): Promise<string | null> {
+  const res = await fetch(`${API_BASE}/api/push`);
+  if (!res.ok) throw new Error("Could not check notification availability.");
+  return (await res.json()).publicKey;
+}
+
+export async function updateDevicePush(input: DevicePushRequest): Promise<boolean> {
+  const res = await fetch(`${API_BASE}/api/push`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const result = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(result?.error || "Could not update notifications on this device.");
+  return result.enabled;
+}
+
+export function mcpLibrary(change: Extract<McpChange, { action: "test" }>): Promise<McpDiscovery>;
+export function mcpLibrary(change?: Exclude<McpChange, { action: "test" }>): Promise<McpLibrary>;
+export async function mcpLibrary(change?: McpChange) {
+  const response = await fetch(`${API_BASE}/api/mcp`, {
+    method: change ? "POST" : "GET",
+    signal: AbortSignal.timeout(change ? 30_000 : 10_000),
+    credentials: "include",
+    cache: "no-store",
+    headers: change ? { "Content-Type": "application/json" } : undefined,
+    body: change ? JSON.stringify(change) : undefined,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error || "Could not access your MCP servers.");
+  return change?.action === "test" ? McpDiscoverySchema.parse(data) : McpLibrarySchema.parse(data);
+}
+
+export async function skillLibrary(change?: SkillChange) {
+  const res = await fetch(`${API_BASE}/api/skills`, {
+    method: change ? "POST" : "GET",
+    credentials: "include",
+    headers: change ? { "Content-Type": "application/json" } : undefined,
+    body: change ? JSON.stringify(change) : undefined,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.error || "Could not access your skills. Please try again.");
+  }
+  return SkillListSchema.parse(await res.json());
+}
 
 export async function fetchTasks(limit = 50): Promise<Task[]> {
   const res = await fetch(`${API_BASE}/api/tasks?limit=${limit}`);
@@ -27,13 +80,15 @@ export async function fetchTasks(limit = 50): Promise<Task[]> {
 }
 
 export async function fetchTask(id: string): Promise<Task> {
-  const res = await fetch(`${API_BASE}/api/tasks/${id}`);
+  const res = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(id)}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch task ${id}: ${res.statusText}`);
   }
   const data = (await res.json()) as { task: Task };
   return data.task;
 }
+
+export class McpSelectionChangedError extends Error {}
 
 export async function createTask(input: CreateTaskInput): Promise<Task> {
   const res = await fetch(`${API_BASE}/api/tasks`, {
@@ -44,6 +99,7 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
+    if (res.status === 409 && err.code === MCP_SELECTION_CHANGED) throw new McpSelectionChangedError(err.error);
     throw new Error(err.error || `Failed to create task: ${res.statusText}`);
   }
 
@@ -94,6 +150,32 @@ export async function cancelTask(id: string): Promise<void> {
   }
 }
 
+async function reviewRequest<T>(id: string, action: string, body?: unknown): Promise<T> {
+  const response = await fetch(API_BASE + "/api/tasks/" + id + "/" + action, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: "include",
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Could not load this review.");
+  return result;
+}
+
+export function fetchChanges(id: string) {
+  return reviewRequest<{ review?: BranchReview; diff: string }>(id, "changes");
+}
+
+export function publishChanges(id: string, input: PublishReview) {
+  return reviewRequest<{ pullRequestUrl: string; changed?: boolean }>(id, "pull-request", input);
+}
+
+export function resumeTask(id: string, review: BranchReview, prompt: string, updatePullRequest: boolean) {
+  return reviewRequest<{ resumedAt: number }>(id, "resume", {
+    revision: review.revision, head: review.head, prompt, updatePullRequest,
+  });
+}
+
 export async function sendFollowUpPrompt(
   id: string,
   prompt: string,
@@ -133,8 +215,8 @@ export async function fetchTaskLogs(id: string): Promise<StreamEvent[]> {
 }
 
 export async function fetchAuthStatus(
-  provider: "codex" | "claude",
-): Promise<{ provider: string; configured: boolean; authMode?: "subscription" | "api_key" }> {
+  provider: ConnectedProvider,
+): Promise<{ provider: ConnectedProvider; configured: boolean; authMode?: "subscription" | "api_key" }> {
   const res = await fetch(`${API_BASE}/api/auth/session/${provider}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch auth status for ${provider}`);
@@ -244,12 +326,18 @@ export async function getCurrentUser(): Promise<UserPublicProfile | null> {
 }
 
 export async function logout(): Promise<void> {
+  const subscription = await getDeviceSubscription().catch(() => null);
   const res = await fetch(`${API_BASE}/api/auth/logout`, {
     method: "POST",
+    ...(subscription && {
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pushEndpoint: subscription.endpoint }),
+    }),
   });
   if (!res.ok) {
     throw new Error(`Failed to log out: ${res.statusText}`);
   }
+  if (subscription) await subscription.unsubscribe().catch(() => {});
 }
 
 export async function getUserSettings(): Promise<UserSettings> {
@@ -287,20 +375,7 @@ export async function updateOnboarding(input: UpdateOnboardingInput): Promise<Us
   return data.user;
 }
 
-export interface ProviderAuthFlow {
-  id: string;
-  provider: "codex" | "claude";
-  userId: string;
-  phase: "starting" | "waiting_for_user" | "verifying" | "succeeded" | "failed" | "cancelled";
-  authorizationUrl?: string;
-  userCode?: string;
-  message?: string;
-  error?: string;
-  createdAt: number;
-  expiresAt: number;
-}
-
-export async function startProviderLoginFlow(provider: "codex" | "claude"): Promise<{ flow: ProviderAuthFlow }> {
+export async function startProviderLoginFlow(provider: ConnectedProvider): Promise<{ flow: ProviderAuthFlow }> {
   const res = await fetch(`${API_BASE}/api/auth/provider/start-login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -310,7 +385,7 @@ export async function startProviderLoginFlow(provider: "codex" | "claude"): Prom
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || "Failed to start sign-in flow");
   }
-  return res.json();
+  return { flow: ProviderAuthFlowSchema.parse((await res.json()).flow) };
 }
 
 export async function fetchProviderFlowStatus(flowId: string): Promise<{ flow: ProviderAuthFlow }> {
@@ -319,7 +394,7 @@ export async function fetchProviderFlowStatus(flowId: string): Promise<{ flow: P
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || "Failed to fetch flow status");
   }
-  return res.json();
+  return { flow: ProviderAuthFlowSchema.parse((await res.json()).flow) };
 }
 
 export async function cancelProviderLoginFlow(flowId: string): Promise<{ ok: boolean }> {
@@ -331,25 +406,26 @@ export async function cancelProviderLoginFlow(flowId: string): Promise<{ ok: boo
   return res.json().catch(() => ({ ok: false }));
 }
 
+export async function sendTerminalInput(flowId: string, ciphertext: string) {
+  const res = await fetch(`${API_BASE}/api/auth/provider/terminal`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ flowId, ciphertext }),
+  });
+  if (!res.ok) throw new Error("The sandbox terminal closed. Start sign-in again.");
+}
+
 export async function fetchAvailableModels(
-  harness?: Harness,
+  harness?: TaskProvider,
   authMode?: "subscription" | "api_key",
 ): Promise<ModelOption[]> {
-  try {
-    const params = new URLSearchParams();
-    if (harness) params.set("harness", harness);
-    if (authMode) params.set("authMode", authMode);
-    const query = params.toString();
-    const url = query ? `${API_BASE}/api/models?${query}` : `${API_BASE}/api/models`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      return [];
-    }
-    const data = (await res.json()) as { models: ModelOption[] };
-    return data.models || [];
-  } catch {
-    return [];
-  }
+  const params = new URLSearchParams();
+  if (harness) params.set("harness", harness);
+  if (authMode) params.set("authMode", authMode);
+  const res = await fetch(`${API_BASE}/api/models?${params}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Could not load models.");
+  return data.models;
 }
 
 

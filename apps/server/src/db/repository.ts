@@ -1,10 +1,12 @@
-import type { StreamEvent, Task, TaskStatus, CreateTaskInput, GitHubInstallation, User, ReasoningEffort } from "@cloud-worker/shared";
-import type { AgentProvider } from "@cloud-worker/sandbox";
+import type { StreamEvent, Task, TaskStatus, CreateTaskInput, GitHubInstallation, User, ReasoningEffort, ConnectedProvider, DevicePushSubscription } from "@cloud-worker/shared";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { eq, desc, asc, inArray, and, or } from "drizzle-orm";
+import { eq, desc, asc, inArray, and, or, isNull } from "drizzle-orm";
 import {
   users,
+  skillLibraries,
+  pushSubscriptions,
+  mcpLibraries,
   tasks,
   taskLogs,
   authSessions,
@@ -15,25 +17,42 @@ import {
   type GitHubInstallationRow,
 } from "./schema.ts";
 import { encryptCredential, decryptCredential } from "../security/crypto.ts";
+import { ensureDatabaseSchema } from "./ensure-schema.ts";
 
 export interface TaskRecord extends Task {
   diff?: string;
   userId?: string;
+  skillRevision?: string;
+}
+
+type LibraryRecord = Omit<typeof skillLibraries.$inferSelect, "userId">;
+type PushSubscriptionRecord = typeof pushSubscriptions.$inferSelect;
+
+export class ReviewConflict extends Error {
+  constructor() { super("This chat changed. Refresh and review the latest turn."); }
 }
 
 export interface TaskRepository {
-  createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string): Promise<TaskRecord>;
+  getMcpLibrary(userId: string): Promise<LibraryRecord | null>;
+  saveMcpLibrary(userId: string, previous: string | null, library: LibraryRecord): Promise<boolean>;
+  getSkillRevision(userId: string): Promise<string | null>;
+  getSkillLibrary(userId: string): Promise<LibraryRecord | null>;
+  saveSkillLibrary(userId: string, previous: string | null, library: LibraryRecord): Promise<boolean>;
+  listPushSubscriptions(userId: string, endpoint?: string): Promise<PushSubscriptionRecord[]>;
+  savePushSubscription(userId: string, subscription: DevicePushSubscription): Promise<void>;
+  removePushSubscription(userId: string, endpoint: string, revision?: string): Promise<void>;
+  createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string, skillRevision?: string): Promise<TaskRecord>;
   getTask(id: string): Promise<TaskRecord | null>;
   listTasks(limit?: number, userId?: string): Promise<TaskRecord[]>;
   listActiveTasks(limit?: number, userId?: string): Promise<TaskRecord[]>;
-  updateTask(id: string, updates: Partial<TaskRecord>): Promise<TaskRecord>;
+  updateTask(id: string, updates: Partial<TaskRecord>, expected?: TaskRecord): Promise<TaskRecord>;
   saveLog(taskId: string, event: StreamEvent): Promise<void>;
   getLogs(taskId: string): Promise<StreamEvent[]>;
-  saveAuthSession(provider: AgentProvider, authJson: string, userId?: string, authMode?: string): Promise<void>;
-  getAuthSession(provider: AgentProvider, userId?: string): Promise<string | null>;
-  getAuthSessionRecord(provider: AgentProvider, userId?: string): Promise<{ authJson: string; authMode: string; updatedAt: string } | null>;
+  saveAuthSession(provider: ConnectedProvider, authJson: string, userId?: string, authMode?: string): Promise<void>;
+  getAuthSession(provider: ConnectedProvider, userId?: string): Promise<string | null>;
+  getAuthSessionRecord(provider: ConnectedProvider, userId?: string): Promise<{ authJson: string; authMode: string; updatedAt: string } | null>;
   listAuthSessions(userId?: string): Promise<Array<{ provider: string; authMode: string; updatedAt: string }>>;
-  hasAuthSession(provider: AgentProvider, userId?: string): Promise<boolean>;
+  hasAuthSession(provider: ConnectedProvider, userId?: string): Promise<boolean>;
   saveInstallation(installation: GitHubInstallation): Promise<void>;
   getInstallation(installationId: number): Promise<GitHubInstallation | null>;
   listInstallations(): Promise<GitHubInstallation[]>;
@@ -76,14 +95,17 @@ function mapRowToTask(row: TaskRow): TaskRecord {
     },
     prompt: row.prompt,
     model: row.model,
-    harness: row.harness ?? undefined,
     reasoningEffort: (row.reasoningEffort as ReasoningEffort) ?? undefined,
+    skillRevision: row.skillRevision ?? undefined,
+    mcpServers: row.mcpServers ?? undefined,
     workingBranch: row.workingBranch,
     currentTurn: row.currentTurn ?? undefined,
     queuedPrompt: row.queuedPrompt ?? undefined,
     warmExpiresAt: row.warmExpiresAt?.toISOString(),
     sandboxId: row.sandboxId ?? undefined,
     pullRequestUrl: row.pullRequestUrl ?? undefined,
+    review: row.review ?? undefined,
+    resumedAt: row.resumedAt ?? undefined,
     diff: row.diff ?? undefined,
     tokenUsage:
       row.tokenInputTokens !== null && row.tokenOutputTokens !== null && row.tokenTotalTokens !== null
@@ -122,7 +144,64 @@ export class DrizzleTaskRepository implements TaskRepository {
     this.db = drizzle(this.client);
   }
 
-  async createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string): Promise<TaskRecord> {
+  async getSkillRevision(userId: string) {
+    const [row] = await this.db.select({ revision: skillLibraries.revision }).from(skillLibraries)
+      .where(eq(skillLibraries.userId, userId));
+    return row?.revision ?? null;
+  }
+
+  async getSkillLibrary(userId: string) {
+    const [row] = await this.db.select().from(skillLibraries).where(eq(skillLibraries.userId, userId));
+    return row ?? null;
+  }
+
+  async getMcpLibrary(userId: string) {
+    const [row] = await this.db.select().from(mcpLibraries).where(eq(mcpLibraries.userId, userId));
+    return row ?? null;
+  }
+
+  async saveMcpLibrary(userId: string, previous: string | null, library: LibraryRecord) {
+    const fields = { revision: mcpLibraries.revision };
+    const rows = previous === null
+      ? await this.db.insert(mcpLibraries).values({ userId, ...library }).onConflictDoNothing().returning(fields)
+      : await this.db.update(mcpLibraries).set(library).where(and(
+          eq(mcpLibraries.userId, userId), eq(mcpLibraries.revision, previous),
+        )).returning(fields);
+    return rows.length === 1;
+  }
+
+  async saveSkillLibrary(userId: string, previous: string | null, library: LibraryRecord) {
+    const fields = { revision: skillLibraries.revision };
+    const changed = previous === null
+      ? await this.db.insert(skillLibraries).values({ userId, ...library }).onConflictDoNothing().returning(fields)
+      : await this.db.update(skillLibraries).set(library).where(and(
+          eq(skillLibraries.userId, userId), eq(skillLibraries.revision, previous),
+        )).returning(fields);
+    return changed.length === 1;
+  }
+
+  async listPushSubscriptions(userId: string, endpoint?: string) {
+    return this.db.select().from(pushSubscriptions).where(and(
+      eq(pushSubscriptions.userId, userId),
+      endpoint === undefined ? undefined : eq(pushSubscriptions.endpoint, endpoint),
+    ));
+  }
+
+  async savePushSubscription(userId: string, subscription: DevicePushSubscription) {
+    const values = { userId, keys: subscription.keys, revision: crypto.randomUUID() };
+    await this.db.insert(pushSubscriptions).values({ endpoint: subscription.endpoint, ...values })
+      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: values });
+  }
+
+  async removePushSubscription(userId: string, endpoint: string, revision?: string) {
+    await this.db.delete(pushSubscriptions).where(and(
+      eq(pushSubscriptions.userId, userId),
+      eq(pushSubscriptions.endpoint, endpoint),
+      revision === undefined ? undefined : eq(pushSubscriptions.revision, revision),
+    ));
+  }
+
+  async createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string, skillRevision?: string): Promise<TaskRecord> {
     const now = new Date();
     const inserted = await this.db
       .insert(tasks)
@@ -137,8 +216,9 @@ export class DrizzleTaskRepository implements TaskRepository {
         repoInstallationId: input.repo.installationId,
         prompt: input.prompt,
         model: input.model,
-        harness: input.harness ?? null,
         reasoningEffort: input.reasoningEffort ?? null,
+        skillRevision,
+        mcpServers: input.mcpServers,
         workingBranch,
         createdAt: now,
         updatedAt: now,
@@ -192,18 +272,21 @@ export class DrizzleTaskRepository implements TaskRepository {
     return rows.map(mapRowToTask);
   }
 
-  async updateTask(id: string, updates: Partial<TaskRecord>): Promise<TaskRecord> {
+  async updateTask(id: string, updates: Partial<TaskRecord>, expected?: TaskRecord): Promise<TaskRecord> {
     const values: Record<string, unknown> = {
       updatedAt: updates.updatedAt ? new Date(updates.updatedAt) : new Date(),
     };
 
     if (updates.createdAt !== undefined) values.createdAt = new Date(updates.createdAt);
     if (updates.status !== undefined) values.status = updates.status;
-    if (updates.sandboxId !== undefined) values.sandboxId = updates.sandboxId;
+    if ("sandboxId" in updates) values.sandboxId = updates.sandboxId ?? null;
+    if ("review" in updates) values.review = updates.review ?? null;
+    if ("resumedAt" in updates) values.resumedAt = updates.resumedAt ?? null;
+    if ("skillRevision" in updates) values.skillRevision = updates.skillRevision ?? null;
     if (updates.pullRequestUrl !== undefined) values.pullRequestUrl = updates.pullRequestUrl;
     if (updates.diff !== undefined) values.diff = updates.diff;
-    if (updates.error !== undefined) values.error = updates.error;
-    if (updates.completedAt !== undefined) {
+    if ("error" in updates) values.error = updates.error ?? null;
+    if ("completedAt" in updates) {
       values.completedAt = updates.completedAt ? new Date(updates.completedAt) : null;
     }
     // Warm-session fields: the worker sends explicit `undefined` to clear, so
@@ -227,11 +310,16 @@ export class DrizzleTaskRepository implements TaskRepository {
     const updated = await this.db
       .update(tasks)
       .set(values)
-      .where(eq(tasks.id, id))
+      .where(and(eq(tasks.id, id), expected && and(
+        eq(tasks.status, expected.status),
+        expected.review ? eq(tasks.review, expected.review) : isNull(tasks.review),
+        expected.pullRequestUrl ? eq(tasks.pullRequestUrl, expected.pullRequestUrl) : isNull(tasks.pullRequestUrl),
+      )))
       .returning();
 
     const first = updated[0];
     if (!first) {
+      if (expected) throw new ReviewConflict();
       throw new Error(`Task ${id} not found to update`);
     }
     return mapRowToTask(first);
@@ -258,7 +346,7 @@ export class DrizzleTaskRepository implements TaskRepository {
   }
 
   async saveAuthSession(
-    provider: AgentProvider,
+    provider: ConnectedProvider,
     authJson: string,
     userId = "default",
     authMode = "subscription",
@@ -291,13 +379,13 @@ export class DrizzleTaskRepository implements TaskRepository {
       });
   }
 
-  async getAuthSession(provider: AgentProvider, userId = "default"): Promise<string | null> {
+  async getAuthSession(provider: ConnectedProvider, userId = "default"): Promise<string | null> {
     const record = await this.getAuthSessionRecord(provider, userId);
     return record ? record.authJson : null;
   }
 
   async getAuthSessionRecord(
-    provider: AgentProvider,
+    provider: ConnectedProvider,
     userId = "default",
   ): Promise<{ authJson: string; authMode: string; updatedAt: string } | null> {
     const id = `${userId}:${provider}`;
@@ -339,7 +427,7 @@ export class DrizzleTaskRepository implements TaskRepository {
     }));
   }
 
-  async hasAuthSession(provider: AgentProvider, userId = "default"): Promise<boolean> {
+  async hasAuthSession(provider: ConnectedProvider, userId = "default"): Promise<boolean> {
     const session = await this.getAuthSession(provider, userId);
     return session !== null && session.trim().length > 0;
   }
@@ -551,8 +639,54 @@ export class MemoryTaskRepository implements TaskRepository {
   private readonly installations = new Map<number, GitHubInstallation>();
   private readonly userInstallations = new Map<string, Set<number>>();
   private readonly users = new Map<string, User>();
+  private readonly libraries = new Map<string, LibraryRecord>();
+  private readonly pushSubscriptions = new Map<string, PushSubscriptionRecord>();
+  private readonly mcpLibraries = new Map<string, LibraryRecord>();
 
-  async createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string): Promise<TaskRecord> {
+  async getMcpLibrary(userId: string) {
+    return this.mcpLibraries.get(userId) ?? null;
+  }
+
+  async saveMcpLibrary(userId: string, previous: string | null, library: LibraryRecord) {
+    if ((this.mcpLibraries.get(userId)?.revision ?? null) !== previous) return false;
+    this.mcpLibraries.set(userId, library);
+    return true;
+  }
+
+  async getSkillRevision(userId: string) {
+    return this.libraries.get(userId)?.revision ?? null;
+  }
+
+  async getSkillLibrary(userId: string) {
+    return this.libraries.get(userId) ?? null;
+  }
+
+  async saveSkillLibrary(userId: string, previous: string | null, library: LibraryRecord) {
+    if ((this.libraries.get(userId)?.revision ?? null) !== previous) return false;
+    this.libraries.set(userId, library);
+    return true;
+  }
+
+  async listPushSubscriptions(userId: string, endpoint?: string) {
+    if (endpoint !== undefined) {
+      const record = this.pushSubscriptions.get(endpoint);
+      return record?.userId === userId ? [record] : [];
+    }
+    return [...this.pushSubscriptions.values()].filter((record) => record.userId === userId);
+  }
+
+  async savePushSubscription(userId: string, subscription: DevicePushSubscription) {
+    this.pushSubscriptions.set(subscription.endpoint, { ...subscription, userId, revision: crypto.randomUUID() });
+  }
+
+  async removePushSubscription(userId: string, endpoint: string, revision?: string) {
+    const record = this.pushSubscriptions.get(endpoint);
+    if (record?.userId === userId && (revision === undefined || record.revision === revision)) {
+      this.pushSubscriptions.delete(endpoint);
+    }
+  }
+
+  async createTask(id: string, input: CreateTaskInput, workingBranch: string, userId?: string, skillRevision?: string): Promise<TaskRecord> {
     const now = new Date().toISOString();
     const task: TaskRecord = {
       id,
@@ -561,8 +695,9 @@ export class MemoryTaskRepository implements TaskRepository {
       repo: input.repo,
       prompt: input.prompt,
       model: input.model,
-      harness: input.harness,
       reasoningEffort: input.reasoningEffort,
+      skillRevision,
+      mcpServers: input.mcpServers,
       workingBranch,
       createdAt: now,
       updatedAt: now,
@@ -595,8 +730,12 @@ export class MemoryTaskRepository implements TaskRepository {
     return list.slice(0, limit);
   }
 
-  async updateTask(id: string, updates: Partial<TaskRecord>): Promise<TaskRecord> {
+  async updateTask(id: string, updates: Partial<TaskRecord>, expected?: TaskRecord): Promise<TaskRecord> {
     const existing = this.tasks.get(id);
+    if (expected && (existing?.status !== expected.status ||
+      existing.review !== expected.review || existing.pullRequestUrl !== expected.pullRequestUrl)) {
+      throw new ReviewConflict();
+    }
     if (!existing) {
       throw new Error(`Task ${id} not found`);
     }
@@ -620,7 +759,7 @@ export class MemoryTaskRepository implements TaskRepository {
   }
 
   async saveAuthSession(
-    provider: AgentProvider,
+    provider: ConnectedProvider,
     authJson: string,
     userId = "default",
     authMode = "subscription",
@@ -630,13 +769,13 @@ export class MemoryTaskRepository implements TaskRepository {
     this.sessionMeta.set(id, { authMode, updatedAt: new Date().toISOString() });
   }
 
-  async getAuthSession(provider: AgentProvider, userId = "default"): Promise<string | null> {
+  async getAuthSession(provider: ConnectedProvider, userId = "default"): Promise<string | null> {
     const id = `${userId}:${provider}`;
     return this.sessions.get(id) ?? null;
   }
 
   async getAuthSessionRecord(
-    provider: AgentProvider,
+    provider: ConnectedProvider,
     userId = "default",
   ): Promise<{ authJson: string; authMode: string; updatedAt: string } | null> {
     const id = `${userId}:${provider}`;
@@ -666,7 +805,7 @@ export class MemoryTaskRepository implements TaskRepository {
     return results;
   }
 
-  async hasAuthSession(provider: AgentProvider, userId = "default"): Promise<boolean> {
+  async hasAuthSession(provider: ConnectedProvider, userId = "default"): Promise<boolean> {
     const id = `${userId}:${provider}`;
     const session = this.sessions.get(id);
     return session !== undefined && session.trim().length > 0;
@@ -788,40 +927,26 @@ export async function createTaskRepository(connectionString?: string): Promise<T
     return new MemoryTaskRepository();
   }
 
-  let testClient: postgres.Sql | undefined;
   try {
-    testClient = postgres(url, { max: 1, connect_timeout: 10 });
-    await testClient`SELECT 1`;
+    const testClient = postgres(url, { max: 1, connect_timeout: 10 });
+    try {
+      await testClient`SELECT 1`;
+      await ensureDatabaseSchema(testClient);
+    } finally {
+      await testClient.end();
+    }
+
+    const repo = new DrizzleTaskRepository(url);
+    console.log("[db] Connected to PostgreSQL with Drizzle ORM.");
+    return repo;
   } catch (err) {
-    await testClient?.end();
     if (isProduction) {
       throw new Error(
-        `[db] Cannot reach PostgreSQL in production — refusing to fall back to in-memory ` +
+        `[db] PostgreSQL initialization failed in production — refusing to fall back to in-memory ` +
           `storage (plaintext credentials): ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-    console.warn("[db] PostgreSQL connection failed. Falling back to MemoryTaskRepository:", err);
+    console.warn("[db] PostgreSQL initialization failed. Falling back to MemoryTaskRepository:", err);
     return new MemoryTaskRepository();
   }
-
-  try {
-    // Existing installations predate the nullable harness field. Readers and
-    // writers both need it before the server starts accepting requests.
-    const [schema] = await testClient<{ has_harness: boolean }[]>`
-      SELECT EXISTS (
-        SELECT FROM pg_catalog.pg_attribute
-        WHERE attrelid = 'tasks'::regclass AND attname = 'harness' AND NOT attisdropped
-      ) AS has_harness
-    `;
-    if (!schema?.has_harness) {
-      await testClient`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS harness text`;
-    }
-  } catch (err) {
-    throw new Error("[db] Could not prepare the tasks schema. Apply it with pnpm db:push using a database owner account.", { cause: err });
-  } finally {
-    await testClient.end();
-  }
-
-  console.log("[db] Connected to PostgreSQL with Drizzle ORM.");
-  return new DrizzleTaskRepository(url);
 }

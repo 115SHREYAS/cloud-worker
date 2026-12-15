@@ -197,7 +197,7 @@ describe("GitHub App Integration (Phase 5)", () => {
     expect(appSlugResult.handled).toBe(true);
     expect(appSlugResult.action).toBe("issue_comment.dispatched");
     expect(await repo.getTask(appSlugResult.taskId!)).toMatchObject({
-      userId: "usr_42", model: "antigravity", harness: "antigravity",
+      userId: "usr_42", model: "antigravity",
     });
 
     permission = "read";

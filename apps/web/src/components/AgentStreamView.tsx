@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo, useId } from "react";
 import type { Task, TaskStatus, StreamEvent } from "@cloud-worker/shared";
-import { AVAILABLE_MODELS, getHarnessForModel } from "@cloud-worker/shared";
+import { AVAILABLE_MODELS, resolveTaskProvider } from "@cloud-worker/shared";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -27,7 +27,7 @@ export interface AgentStreamViewProps {
   currentTurn: number;
   events: StreamEvent[];
   terminalBuffer: string;
-  diff?: string;
+  hasChanges?: boolean;
   hidden?: boolean;
   pullRequestUrl?: string | null;
   onSwitchTab?: (tab: "terminal" | "diff") => void;
@@ -168,13 +168,11 @@ function useProcessedStreamItems({
         const cmd =
           (event.args.command as string) ||
           (event.args.cmd as string) ||
-          (event.args.description as string) ||
           JSON.stringify(event.args);
         const path =
           (event.args.targetFile as string) ||
           (event.args.path as string) ||
           (event.args.filePath as string) ||
-          (event.args.description as string) ||
           "";
         const q = (event.args.query as string) || (event.args.regex as string) || "";
         const rawChange = event.args.change as string | undefined;
@@ -213,11 +211,11 @@ function useProcessedStreamItems({
               ? "failed"
               : "completed";
         }
-      } else if (event.type === "diff") {
+      } else if (event.type === "diff" || (event.type === "review" && event.review.hasChanges)) {
         turnGroup.items.push({
           id: `evt-diff-${i}`,
           type: "diff_update",
-          content: event.diff,
+          content: event.type === "diff" ? event.diff : undefined,
           timestamp: event.timestamp,
           turn: activeTurn,
         });
@@ -630,7 +628,7 @@ function ActivityEntry({ item }: { item: StreamItem }) {
       break;
     case "diff_update":
       Icon = FileDiff;
-      label = item.content?.trim() ? "Working tree updated" : "No changes against the base branch";
+      label = "Working tree updated";
       break;
     default:
       label = item.title || "Task status updated";
@@ -682,7 +680,7 @@ function TaskActivity({
   onReviewChanges?: () => void;
 }) {
   const hasFailure = entries.some((item) => item.status === "failed");
-  const hasChanges = entries.some((item) => (item.type === "diff_update" && item.content?.trim()) || item.type === "file_edit");
+  const hasChanges = entries.some((item) => item.type === "diff_update" || item.type === "file_edit");
 
   return (
     <details className="cw-activity-disclosure">
@@ -710,7 +708,7 @@ export function AgentStreamView({
   currentTurn,
   events,
   terminalBuffer,
-  diff,
+  hasChanges,
   pullRequestUrl,
   onSwitchTab,
   hidden,
@@ -719,10 +717,10 @@ export function AgentStreamView({
   const scrollViewportRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const transcriptId = useId();
-  const provider = task.harness ?? getHarnessForModel(task.model);
-  const agentName = { antigravity: "Google Antigravity", claude: "Claude Code", codex: "Codex" }[provider];
+  const provider = resolveTaskProvider(task.model);
+  const agentName = { claude: "Claude Code", opencode: "OpenCode", codex: "Codex", antigravity: "Antigravity" }[provider];
   const modelName = AVAILABLE_MODELS.find((model) => model.id === task.model)?.name ?? task.model;
-  const modelDetail = [task.model === provider ? null : modelName, task.reasoningEffort ? `${task.reasoningEffort} effort` : null].filter(Boolean).join(" · ");
+  const modelDetail = [task.model === "codex" || task.model === "claude" ? null : modelName, task.reasoningEffort ? `${task.reasoningEffort} effort` : null].filter(Boolean).join(" · ");
   const isWorking = status === "running" || status === "provisioning" || status === "cloning";
 
   const tokenUsage = useMemo(() => {
@@ -783,7 +781,7 @@ export function AgentStreamView({
 
               {conversationBlocks(group.items).map((block) => {
                 if (block.kind === "activity") {
-                  return <TaskActivity key={block.id} entries={block.entries} onReviewChanges={diff && onSwitchTab ? () => onSwitchTab("diff") : undefined} />;
+                  return <TaskActivity key={block.id} entries={block.entries} onReviewChanges={hasChanges && onSwitchTab ? () => onSwitchTab("diff") : undefined} />;
                 }
 
                 const { item } = block;

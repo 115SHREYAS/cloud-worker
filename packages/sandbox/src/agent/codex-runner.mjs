@@ -83,6 +83,12 @@ async function main() {
   // No `env` option on purpose: the SDK then copies this process's
   // environment to the CLI child, preserving CODEX_HOME / OPENAI_API_KEY.
   const codexOptions = {};
+  if (process.env.CW_MCP_CONFIG) {
+    const { mcpServers } = JSON.parse(process.env.CW_MCP_CONFIG);
+    codexOptions.config = { mcp_servers: Object.fromEntries(
+      Object.entries(mcpServers).map(([name, { url }]) => [name, { url }]),
+    ) };
+  }
   if (process.env.OPENAI_API_KEY) codexOptions.apiKey = process.env.OPENAI_API_KEY;
   const codex = new Codex(codexOptions);
 
@@ -137,7 +143,7 @@ async function main() {
       ) {
         finalMessage = event.item.text;
       }
-      emit({ t: "ev", e: event });
+      if (event.item?.type !== "mcp_tool_call") emit({ t: "ev", e: event });
     }
   } catch (err) {
     failure = err && err.message ? err.message : String(err);
