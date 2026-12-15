@@ -64,6 +64,7 @@ export type GitDiffEvent = z.infer<typeof GitDiffEventSchema>;
 
 export const TaskStatusEventSchema = z.object({
   type: z.literal("status"),
+  resumedAt: z.number().optional(),
   taskId: z.string(),
   status: TaskStatusSchema,
   message: z.string().optional(),
@@ -75,6 +76,7 @@ export type TaskStatusEvent = z.infer<typeof TaskStatusEventSchema>;
 
 export const TaskDoneEventSchema = z.object({
   type: z.literal("done"),
+  resumedAt: z.number().optional(),
   taskId: z.string(),
   pullRequestUrl: z.string().url().optional(),
   summary: z.string().optional(),
@@ -86,6 +88,7 @@ export type TaskDoneEvent = z.infer<typeof TaskDoneEventSchema>;
 
 export const TaskErrorEventSchema = z.object({
   type: z.literal("error"),
+  resumedAt: z.number().optional(),
   taskId: z.string(),
   message: z.string(),
   details: z.unknown().optional(),
@@ -103,6 +106,7 @@ export type PingEvent = z.infer<typeof PingEventSchema>;
 
 export const PromptQueuedEventSchema = z.object({
   type: z.literal("prompt_queued"),
+  resumedAt: z.number().optional(),
   taskId: z.string(),
   prompt: z.string(),
   position: z.number().int().positive().optional(),

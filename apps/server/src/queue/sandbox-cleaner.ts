@@ -89,6 +89,7 @@ export class SandboxScavenger {
           await this.eventBus.publish({
             type: "status",
             taskId: task.id,
+            resumedAt: task.resumedAt,
             status: "failed",
             message: timeoutMessage,
             timestamp: now,
@@ -97,6 +98,7 @@ export class SandboxScavenger {
           await this.eventBus.publish({
             type: "error",
             taskId: task.id,
+            resumedAt: task.resumedAt,
             message: timeoutMessage,
             timestamp: now,
           });

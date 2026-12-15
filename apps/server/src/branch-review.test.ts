@@ -63,6 +63,35 @@ async function fixture() {
   return { repo, remote, worker, create, request, seed, queue, close: () => { worker.cancel("chat"); server.stop(true); } };
 }
 
+it("starts OpenCode fresh in a replacement sandbox and resumes on the next warm turn", async () => {
+  const commands: string[] = [];
+  const session = AgentSession.create({
+    exec: async (command: string) => {
+      if (command.startsWith("node ")) commands.push(command);
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+    writeFile: async () => {},
+    gitDiff: async () => "",
+    sandbox: { files: { remove: async () => {} } },
+  } as unknown as SandboxManager, { provider: "opencode", openCodeProxy: { baseUrl: "http://localhost", token: "test" } });
+  await session.run("restored context", { isContinue: true, freshSandbox: true });
+  await session.run("next edit", { isContinue: true });
+  expect(commands[0]).toContain(" false ");
+  expect(commands[1]).toContain(" true ");
+});
+
+it("refreshes personal skills when queuing a new sandbox", async () => {
+  const f = await fixture();
+  try {
+    await f.seed();
+    await f.repo.updateTask("chat", { skillRevision: "previous" });
+    spyOn(f.repo, "getSkillRevision").mockResolvedValue("current");
+    spyOn(f.queue, "enqueue").mockResolvedValue(undefined);
+    expect((await f.request("resume", { ...action, prompt: "Change colors" })).status).toBe(202);
+    expect((await f.repo.getTask("chat"))?.skillRevision).toBe("current");
+  } finally { f.close(); }
+});
+
 it("reviews without a worker job and creates exactly one draft for the saved commit", async () => {
   const f = await fixture();
   const enqueue = spyOn(f.queue, "enqueue");
@@ -158,7 +187,8 @@ it("pushes without a PR, resumes the same chat and branch in a new VM, then publ
   const provision = spyOn(SandboxManager, "create").mockResolvedValue(sandbox as unknown as SandboxManager);
   const prompts: string[] = [];
   spyOn(AgentSession, "create").mockImplementation(() => ({
-    run: async (prompt: string) => {
+    run: async (prompt: string, options: { freshSandbox: boolean }) => {
+      if (prompts.length === 1) expect(options.freshSandbox).toBe(true);
       prompts.push(prompt);
       if (prompts.length > 1) head = second;
       return { exitCode: 0, stdout: "", stderr: "", sdkUsage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 } };
@@ -180,6 +210,8 @@ it("pushes without a PR, resumes the same chat and branch in a new VM, then publ
     expect(one.review).toMatchObject({ head: first, delivery: "pushed" });
     expect(f.worker.finishSession("chat")).toBe(true);
     await waitFor("completed");
+    // The old run may flush this event after the new run was requested.
+    await f.repo.saveLog("chat", { type: "done", taskId: "chat", timestamp: Date.now() + 60_000 });
     expect(f.create).not.toHaveBeenCalled();
     const resume = { head: first, revision: one.review!.revision, prompt: "Change colors" };
     const requests = await Promise.all([f.request("resume", resume), f.request("resume", resume)]);
@@ -205,6 +237,7 @@ it("pushes without a PR, resumes the same chat and branch in a new VM, then publ
     expect(commands.some(cmd => cmd.includes('--single-branch --branch "' + branch + '"'))).toBe(true);
     expect(commands.some(cmd => cmd.includes("checkout -B"))).toBe(false);
     expect(f.create).not.toHaveBeenCalled();
+    expect(await f.worker.finishForReview("chat", one.review!.revision)).toBe(false);
     expect((await f.request("pull-request", { ...publish, revision: one.review!.revision, finishSession: true })).status).toBe(409);
     expect((await f.repo.getTask("chat"))?.status).toBe("waiting_input");
     const result = await f.request("pull-request", { ...publish, head: second, revision: two.review!.revision, finishSession: true });

@@ -262,6 +262,7 @@ export class DrizzleTaskRepository implements TaskRepository {
     if ("sandboxId" in updates) values.sandboxId = updates.sandboxId ?? null;
     if ("review" in updates) values.review = updates.review ?? null;
     if ("resumedAt" in updates) values.resumedAt = updates.resumedAt ?? null;
+    if ("skillRevision" in updates) values.skillRevision = updates.skillRevision ?? null;
     if (updates.pullRequestUrl !== undefined) values.pullRequestUrl = updates.pullRequestUrl;
     if (updates.diff !== undefined) values.diff = updates.diff;
     if ("error" in updates) values.error = updates.error ?? null;

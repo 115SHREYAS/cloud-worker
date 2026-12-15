@@ -382,6 +382,9 @@ export function createServer(options: ServerOptions) {
             async start(controller) {
               const sendEvent = (event: StreamEvent) => {
                 if (isCancelled) return;
+                // A previous worker can still be flushing its terminal events after a restart.
+                if ((event.type === "status" || event.type === "done" || event.type === "error" ||
+                  event.type === "prompt_queued") && event.resumedAt !== task.resumedAt) return;
                 try {
                   const line = `data: ${JSON.stringify(event)}\n\n`;
                   controller.enqueue(encoder.encode(line));
@@ -411,9 +414,6 @@ export function createServer(options: ServerOptions) {
               }
 
               for (const log of logs) {
-                // Keep conversation history, but old terminal events must not close a resumed stream.
-                if (task.resumedAt && log.timestamp < task.resumedAt &&
-                  ["status", "done", "error", "prompt_queued"].includes(log.type)) continue;
                 sendEvent(log);
               }
 
@@ -521,6 +521,7 @@ export function createServer(options: ServerOptions) {
           await eventBus.publish({
             type: "status",
             taskId,
+            resumedAt: task.resumedAt,
             status: "cancelled",
             message: "Task cancelled by user",
             timestamp: Date.now(),
@@ -574,6 +575,7 @@ export function createServer(options: ServerOptions) {
               await eventBus.publish({
                 type: "prompt_queued",
                 taskId,
+                resumedAt: task.resumedAt,
                 prompt: promptText,
                 timestamp: Date.now(),
               });

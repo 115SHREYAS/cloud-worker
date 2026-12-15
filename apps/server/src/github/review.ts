@@ -61,8 +61,11 @@ export async function resumeReview(
     }
   }
   const resumedAt = Date.now();
+  // Only chats that already opted into a personal library carry a revision.
+  const skillRevision = task.skillRevision && task.userId
+    ? await repo.getSkillRevision(task.userId) ?? undefined : undefined;
   const pending = await repo.updateTask(task.id, {
-    status: "pending", queuedPrompt: input.prompt, resumedAt,
+    status: "pending", queuedPrompt: input.prompt, resumedAt, skillRevision,
     completedAt: undefined, sandboxId: undefined, warmExpiresAt: undefined, error: undefined,
   }, task);
   try {
@@ -70,7 +73,7 @@ export async function resumeReview(
   } catch {
     await repo.updateTask(task.id, {
       status: task.status, queuedPrompt: task.queuedPrompt, resumedAt: task.resumedAt,
-      completedAt: task.completedAt, error: task.error,
+      completedAt: task.completedAt, error: task.error, skillRevision: task.skillRevision,
     }, pending);
     throw new ReviewError("Could not queue the edits. Try again.", 503);
   }
@@ -86,7 +89,7 @@ export async function publishReview(
   if (!review.complete || !review.hasChanges || !review.mergeBase || !task.diff ||
     task.queuedPrompt || review.turn !== task.currentTurn) throw new ReviewConflict();
   if (task.status === "waiting_input" && input.finishSession) {
-    if (!await worker?.finishForReview(task.id)) throw new ReviewConflict();
+    if (!await worker?.finishForReview(task.id, input.revision)) throw new ReviewConflict();
     const finished = await repo.getTask(task.id);
     if (!finished) throw new ReviewConflict();
     task = finished;

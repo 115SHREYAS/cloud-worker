@@ -104,6 +104,8 @@ describe("Domain contracts (@cloud-worker/shared)", () => {
   });
 
   it("carries a pull request URL without changing task status", () => {
+    const completion = { type: "done", taskId: "chat", timestamp: 8, resumedAt: 5 } as const;
+    expect(StreamEventSchema.parse(completion)).toEqual(completion);
     const status: TaskStatusEvent = {
       type: "status",
       taskId: "task-1",

@@ -319,7 +319,7 @@ export class TaskWorker {
   private readonly promptResolvers = new Map<string, (prompt: string | null) => void>();
   private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly sessionStartTimes = new Map<string, number>();
-  private readonly sessions = new Map<string, { resumedAt?: number; finished: Promise<void> }>();
+  private readonly sessions = new Map<string, { resumedAt?: number; revision?: string; finished: Promise<void> }>();
   private readonly maxTaskDurationMs: number;
   private readonly maxSessionDurationMs: number = 3300_000; // 55 minutes hard cap for E2B instance
   private readonly idleTimeoutMs: number = 600_000; // 10 minutes warm idle window
@@ -358,12 +358,8 @@ export class TaskWorker {
     }
 
     // 2. If worker is actively running a turn, queue it for next turn!
-    if (this.activeControllers.has(taskId) && this.pendingPrompts.has(taskId)) {
-      let queue = this.pendingPrompts.get(taskId);
-      if (!queue) {
-        queue = [];
-        this.pendingPrompts.set(taskId, queue);
-      }
+    const queue = this.pendingPrompts.get(taskId);
+    if (this.activeControllers.has(taskId) && queue) {
       queue.push(trimmed);
 
       // Persist latest queuedPrompt on task record so refresh / UI knows
@@ -380,9 +376,9 @@ export class TaskWorker {
     return { queued: false, message: "Task session is not active." };
   }
 
-  public async finishForReview(taskId: string): Promise<boolean> {
+  public async finishForReview(taskId: string, revision: string): Promise<boolean> {
     const session = this.sessions.get(taskId);
-    if (!session || !this.finishSession(taskId)) return false;
+    if (session?.revision !== revision || !this.finishSession(taskId)) return false;
     await session.finished;
     return true;
   }
@@ -459,6 +455,7 @@ export class TaskWorker {
       await this.emitAndLog({
         type: "status",
         taskId,
+        resumedAt,
         status: "failed",
         message: interruptMsg,
         timestamp: Date.now(),
@@ -466,6 +463,7 @@ export class TaskWorker {
       await this.emitAndLog({
         type: "error",
         taskId,
+        resumedAt,
         message: interruptMsg,
         timestamp: Date.now(),
       });
@@ -474,7 +472,8 @@ export class TaskWorker {
 
     let resolveSession!: () => void;
     const finished = new Promise<void>(resolve => { resolveSession = resolve; });
-    this.sessions.set(taskId, { resumedAt, finished });
+    const session = { resumedAt, finished, revision: task.review?.revision };
+    this.sessions.set(taskId, session);
     const controller = new AbortController();
     this.activeControllers.set(taskId, controller);
     this.sessionStartTimes.set(taskId, Date.now());
@@ -682,6 +681,7 @@ export class TaskWorker {
           await this.emitAndLog(event);
         });
 
+        const freshSandbox = restoredPrompt !== undefined;
         const agentPrompt = restoredPrompt ?? currentPrompt;
         restoredPrompt = undefined;
         const runAgent = (agentAuth: AgentAuthentication) => AgentSession.create(taskSandbox, {
@@ -717,7 +717,7 @@ export class TaskWorker {
             });
             await stdoutParser.feed(data).catch(() => {});
           },
-        }).run(agentPrompt, { isContinue: turn > 1 });
+        }).run(agentPrompt, { isContinue: turn > 1, freshSandbox });
 
         const runTurn = async () => {
           if (credentials.provider === "codex" || "nativeLogin" in credentials) return runAgent(credentials);
@@ -816,6 +816,7 @@ export class TaskWorker {
           // 2. Otherwise enter warm idle state for up to 10 minutes
           const warmExpiresAt = new Date(Date.now() + maxWaitMs).toISOString();
           // A follow-up can arrive as soon as the waiting status is visible.
+          session.revision = review.revision;
           const followUp = this.waitForFollowUp(taskId, maxWaitMs);
           await this.repo.updateTask(taskId, {
             status: "waiting_input",
@@ -1098,9 +1099,6 @@ export class TaskWorker {
       await sandbox.exec(`git config user.name "cloud-worker[bot]"`, { cwd: "/workspace" });
       await sandbox.exec(`git config user.email "${botEmail}"`, { cwd: "/workspace" });
       await sandbox.exec("git commit --allow-empty -m 'Initial workspace commit'", { cwd: "/workspace" });
-      if (githubToken) {
-        await sandbox.exec(`git remote add origin "${cloneUrl}"`, { cwd: "/workspace" });
-      }
     }
   }
 
@@ -1117,6 +1115,9 @@ export class TaskWorker {
   }
 
   private async emitAndLog(event: StreamEvent): Promise<void> {
+    if (event.type === "status" || event.type === "done" || event.type === "error") {
+      event.resumedAt ??= this.sessions.get(event.taskId)?.resumedAt;
+    }
     await this.eventBus.publish(event);
     if ("taskId" in event && typeof event.taskId === "string") {
       await this.repo.saveLog(event.taskId, event).catch((err) => {

@@ -8,6 +8,18 @@ interface DiffViewerProps {
   onMention?: (location: string) => void;
 }
 
+// Git uses C escapes for special characters and octal bytes for non-ASCII paths.
+function destinationPath(header: string) {
+  const quoted = header.match(/ "b\/((?:[^"\\]|\\.)*)"$/);
+  if (!quoted) return header.match(/ b\/(.+)$/)?.[1] ?? "modified-file";
+  const escapes: Record<string, string> = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+  return quoted[1].replace(/(?:\\[0-7]{3})+|\\(.)/g, (encoded, letter?: string) => {
+    if (letter) return escapes[letter] ?? letter;
+    const bytes = encoded.split("\\").slice(1).map(byte => parseInt(byte, 8));
+    return new TextDecoder().decode(Uint8Array.from(bytes));
+  });
+}
+
 interface ParsedFileDiff {
   kind: string;
   fileName: string;
@@ -34,10 +46,7 @@ export function DiffViewer({ diff, onMention }: DiffViewerProps) {
       const fullChunk = `diff --git ${chunk}`;
       const rawLines = fullChunk.split("\n");
 
-      // Extract file name
-      const headerLine = rawLines[0] || "";
-      const match = headerLine.match(/a\/(.+?)\s+b\/(.+)$/);
-      const fileName = match ? match[2] || match[1] || "unknown" : "modified-file";
+      const fileName = destinationPath(rawLines[0] ?? "");
 
       let additions = 0;
       let deletions = 0;

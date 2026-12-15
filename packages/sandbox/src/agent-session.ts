@@ -65,7 +65,7 @@ export class AgentSession {
     const cwd = this.config.cwd ?? "/workspace";
     const timeoutMs = this.config.timeoutMs ?? 600_000; // 10 minutes default
     const startTime = Date.now();
-    const isContinue = runOptions?.isContinue ?? this.config.isContinue ?? false;
+    const isContinue = !runOptions?.freshSandbox && (runOptions?.isContinue ?? this.config.isContinue ?? false);
 
     if (this.config.provider === "opencode") {
       return this.runOpenCode(prompt, isContinue, this.config.openCodeProxy.token);
