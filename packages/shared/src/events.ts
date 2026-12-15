@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TaskStatusSchema, TokenUsageSchema } from "./task";
+import { BranchReviewSchema, TaskStatusSchema, TokenUsageSchema } from "./task";
 import { AgentToolNameSchema, type AgentToolName } from "./tools";
 
 export const LogChunkStdoutEventSchema = z.object({
@@ -144,6 +144,12 @@ export const TokenUsageUpdateEventSchema = z.object({
 export type TokenUsageUpdateEvent = z.infer<typeof TokenUsageUpdateEventSchema>;
 
 export const StreamEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("review"),
+    taskId: z.string(),
+    review: BranchReviewSchema,
+    timestamp: z.number(),
+  }),
   LogChunkStdoutEventSchema,
   LogChunkStderrEventSchema,
   AgentThoughtEventSchema,

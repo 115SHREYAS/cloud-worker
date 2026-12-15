@@ -1,6 +1,8 @@
 import { describe, it, expect } from "bun:test";
 import {
   RepoRefSchema,
+  PublishReviewSchema,
+  ResumeTaskSchema,
   CreateTaskInputSchema,
   TaskStatusSchema,
   TaskSchema,
@@ -19,6 +21,19 @@ import {
 } from "./index";
 
 describe("Domain contracts (@cloud-worker/shared)", () => {
+  it("binds review actions to a revision and commit, never a client-selected branch", () => {
+    const ref = { revision: crypto.randomUUID(), head: "a".repeat(40) };
+    const publish = { ...ref, title: "Update UI", body: "", draft: true, finishSession: false };
+    expect(PublishReviewSchema.parse(publish)).toEqual(publish);
+    expect(PublishReviewSchema.safeParse({ ...publish, branch: "other" }).success).toBe(false);
+    expect(ResumeTaskSchema.safeParse({ ...ref, prompt: " " }).success).toBe(false);
+    expect(ResumeTaskSchema.safeParse({ ...ref, prompt: "fix", head: "main" }).success).toBe(false);
+    expect(StreamEventSchema.safeParse({
+      type: "review", timestamp: 1, taskId: "chat",
+      review: { ...ref, delivery: "pushed", turn: 1, title: "Update", body: "", complete: true, hasChanges: true },
+    }).success).toBe(true);
+  });
+
   it("keeps the private device grant out of subscription flow responses", () => {
     const flow = ProviderAuthFlowSchema.parse({
       id: "login", userId: "owner", provider: "opencode", phase: "waiting_for_user",

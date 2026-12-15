@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   CreateTaskInputSchema,
+  ResumeTaskSchema,
+  PublishReviewSchema,
   ClaudeApiKeySchema,
   resolveTaskProvider,
   OpenCodeGoKeySchema,
@@ -18,7 +20,8 @@ import {
   type GitHubInstallation,
 } from "@cloud-worker/shared";
 import { providerModels, type FetchProviderModels } from "./auth/provider-models.ts";
-import type { TaskRepository } from "./db/repository.ts";
+import { ReviewConflict, type TaskRepository } from "./db/repository.ts";
+import { publishReview, resumeReview, ReviewError } from "./github/review.ts";
 import type { EventBus } from "./events/event-bus.ts";
 import { dedupeReplayOverlap } from "./events/replay.ts";
 import type { TaskQueue } from "./queue/task-queue.ts";
@@ -243,7 +246,7 @@ export function createServer(options: ServerOptions) {
           const parsedLimit = limitParam ? parseInt(limitParam, 10) : 50;
           const limit = Number.isNaN(parsedLimit) ? 50 : Math.min(Math.max(1, parsedLimit), 100);
           const tasks = await repo.listTasks(limit, session.sub);
-          return Response.json({ tasks }, { headers: CORS_HEADERS });
+          return Response.json({ tasks: tasks.map(task => task.review ? { ...task, diff: undefined } : task) }, { headers: CORS_HEADERS });
         }
 
         // Create task (authenticated users only)
@@ -322,6 +325,38 @@ export function createServer(options: ServerOptions) {
           return Response.json({ task }, { status: 201, headers: CORS_HEADERS });
         }
 
+        const reviewRoute = path.match(/^\/api\/tasks\/([^/]+)\/(changes|resume|pull-request)$/);
+        if (reviewRoute && method === (reviewRoute[2] === "changes" ? "GET" : "POST")) {
+          if (!session) return unauthorized(CORS_HEADERS);
+          const task = await repo.getTask(reviewRoute[1]!);
+          if (!task || task.userId !== session.sub) return taskNotFound(CORS_HEADERS);
+          const respond = (value: unknown, status = 200) => Response.json(value, { status, headers: CORS_HEADERS });
+          if (method === "GET") return respond({ review: task.review, diff: task.diff ?? "" });
+          const body = await req.json().catch(() => null);
+          try {
+            if (reviewRoute[2] === "resume") {
+              const input = ResumeTaskSchema.safeParse(body);
+              if (!input.success) return respond({ error: "Enter a valid follow-up for this review." }, 400);
+              if (!taskLimiter.check(session.sub).allowed) return respond({ error: "Too many requests. Try again later." }, 429);
+              if (ClaudeCodeModelSchema.safeParse(task.model).success && !claudeTerminals.has(session.sub)) {
+                return respond({ error: "Sign in to Claude Code in Settings → Provider to resume." }, 409);
+              }
+              const pending = await resumeReview(repo, task, queue, tokenManager, input.data);
+              return respond({ resumedAt: pending.resumedAt }, 202);
+            }
+            const input = PublishReviewSchema.safeParse(body);
+            if (!input.success) return respond({ error: "Check the PR title, description and review revision." }, 400);
+            return respond(await publishReview(repo, task, tokenManager, worker, input.data));
+          } catch (error) {
+            if (error instanceof ReviewConflict) return respond({ error: error.message }, 409);
+            if (error instanceof ReviewError) return respond({ error: error.message }, error.status);
+            if (error instanceof Error && "status" in error && error.status === 404) {
+              return respond({ error: "Branch or repository unavailable. Check your GitHub access." }, 409);
+            }
+            return respond({ error: "GitHub request failed. Check access and the branch, then try again." }, 502);
+          }
+        }
+
         // Task stream (SSE)
         const streamMatch = path.match(/^\/api\/tasks\/([^/]+)\/stream$/);
         if (streamMatch && method === "GET") {
@@ -374,6 +409,9 @@ export function createServer(options: ServerOptions) {
               }
 
               for (const log of logs) {
+                // Keep conversation history, but old terminal events must not close a resumed stream.
+                if (task.resumedAt && log.timestamp < task.resumedAt &&
+                  ["status", "done", "error", "prompt_queued"].includes(log.type)) continue;
                 sendEvent(log);
               }
 
@@ -469,7 +507,10 @@ export function createServer(options: ServerOptions) {
             return taskNotFound(CORS_HEADERS);
           }
 
-          const cancelled = await queue.cancel(taskId);
+          if (task.review && ["completed", "failed", "cancelled"].includes(task.status)) {
+            return Response.json({ error: "Session already ended." }, { status: 409, headers: CORS_HEADERS });
+          }
+          const cancelled = await queue.cancel(taskId, task.resumedAt);
           await repo.updateTask(taskId, {
             status: "cancelled",
             completedAt: new Date().toISOString(),
@@ -524,6 +565,9 @@ export function createServer(options: ServerOptions) {
 
           if (worker) {
             const res = worker.queueFollowUp(taskId, promptText);
+            if (task.review && !res.queued && res.message === "Task session is not active.") {
+              return Response.json({ error: "Session ended. Send again to resume." }, { status: 409, headers: CORS_HEADERS });
+            }
             if (res.queued) {
               await eventBus.publish({
                 type: "prompt_queued",

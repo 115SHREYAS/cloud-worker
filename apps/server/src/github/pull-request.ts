@@ -49,7 +49,7 @@ export function formatPullRequestBody(options: FormatPullRequestBodyOptions): st
     lines.push(`- **Base Branch**: \`${options.baseBranch}\``);
   }
 
-  lines.push("", "---", "*Automated pull request opened by Cloud Worker.*");
+  lines.push("", "---", "*Created with Cloud Worker.*");
   return lines.filter((l) => l !== "").join("\n");
 }
 
@@ -105,11 +105,13 @@ export async function createPullRequest(
       head: branch,
       base: baseBranch,
       body,
+      draft: options.draft,
     });
 
     return {
       pullRequestNumber: res.data.number,
       pullRequestUrl: res.data.html_url,
+      head: res.data.head.sha,
       state: res.data.state,
     };
   } catch (err: unknown) {
@@ -122,6 +124,7 @@ export async function createPullRequest(
           owner,
           repo,
           head: `${owner}:${branch}`,
+          base: baseBranch,
           state: "open",
         });
         const first = existing.data[0];
@@ -129,6 +132,7 @@ export async function createPullRequest(
           return {
             pullRequestNumber: first.number,
             pullRequestUrl: first.html_url,
+            head: first.head.sha,
             state: first.state,
           };
         }

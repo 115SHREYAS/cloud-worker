@@ -353,7 +353,7 @@ export default function DashboardPage() {
           )}
           {activeTask ? (
             <TaskWorkspace
-              key={activeTask.id}
+              key={activeTask.id + "-" + (activeTask.resumedAt ?? 0)}
               task={activeTask}
               onRefresh={loadTasks}
               onPullRequestAvailable={handlePullRequestAvailable}

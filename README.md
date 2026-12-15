@@ -9,7 +9,7 @@
   <a href="#development">Development</a>
 </p>
 
-**Cloud Worker** runs Codex, Claude Code, or OpenCode on your GitHub repository in an isolated E2B microVM. Watch the terminal, review the diff, and ask for changes on the same pull request.
+**Cloud Worker** runs Codex, Claude Code, or OpenCode on your GitHub repository in an isolated E2B microVM. Watch the terminal, review the diff, and ask for changes on the same branch.
 
 ## How it works
 
@@ -17,7 +17,7 @@
 | --- | --- |
 | **Start a task** · “Fix the retry logic when checkout times out.” | Clones your chosen branch into a Linux sandbox and streams the agent’s work to the dashboard. |
 | **Queue a follow-up** · “Add a test that checks the retry uses the original request ID.” | Runs the next prompt as soon as the current turn finishes, keeping the workspace and branch. |
-| **Review the result** · Inspect the diff and test output. | Opens a pull request when there are changes and pushes later commits to the same branch. |
+| **Review the result** · Inspect the diff and test output. | Pushes changes to the chat’s branch. You choose when to open a pull request. |
 
 After a successful turn, the sandbox stays warm for up to **10 minutes**. Send another prompt to resume immediately, or select **Finish session** to release it. The entire session, including idle time, lasts at most **55 minutes**.
 
@@ -50,10 +50,12 @@ Create a `.env` file at the repository root. Use [the environment example](.env.
 1. Sign in with GitHub and install the app on your personal account. Select a repository you own.
 2. Connect a [provider](#providers) during onboarding or under **Settings → Provider**.
 3. Choose a repository, base branch, and model. Describe the change and how the agent should test it.
-4. Review the streamed output and diff. Send a follow-up or open the pull request on GitHub.
+4. Open **Changes** to review the saved diff. Select a line number to reference it in your feedback. Send follow-ups during the warm session or finish and come back later.
+5. Use **Request changes** after expiry to start a fresh sandbox on the same pushed branch. Cloud Worker passes recent chat context to the agent. If you already opened a PR, confirm that new pushes should update it.
+6. Choose **Create PR** in Changes, edit the title and description, and optionally mark it as a draft. Reviewing and publishing work without a running VM. PostgreSQL keeps reviews across server restarts.
 
 > [!TIP]
-> Start with a test repository. A task that makes changes can push a branch and open a pull request automatically.
+> Start with a test repository. Pushed branches are visible to repository readers and can trigger push workflows before a PR is opened.
 
 ## Mobile web app
 

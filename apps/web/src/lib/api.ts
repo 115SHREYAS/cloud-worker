@@ -1,6 +1,8 @@
 import { ProviderAuthFlowSchema, SkillListSchema, type ProviderAuthFlow, type SkillChange } from "@cloud-worker/shared";
 import type {
   CreateTaskInput,
+  PublishReview,
+  BranchReview,
   Task,
   StreamEvent,
   GitHubInstallation,
@@ -89,6 +91,32 @@ export async function cancelTask(id: string): Promise<void> {
   if (!res.ok) {
     throw new Error(`Failed to cancel task ${id}: ${res.statusText}`);
   }
+}
+
+async function reviewRequest<T>(id: string, action: string, body?: unknown): Promise<T> {
+  const response = await fetch(API_BASE + "/api/tasks/" + id + "/" + action, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: "include",
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Could not load this review.");
+  return result;
+}
+
+export function fetchChanges(id: string) {
+  return reviewRequest<{ review?: BranchReview; diff: string }>(id, "changes");
+}
+
+export function publishChanges(id: string, input: PublishReview) {
+  return reviewRequest<{ pullRequestUrl: string; changed?: boolean }>(id, "pull-request", input);
+}
+
+export function resumeTask(id: string, review: BranchReview, prompt: string, updatePullRequest: boolean) {
+  return reviewRequest<{ resumedAt: number }>(id, "resume", {
+    revision: review.revision, head: review.head, prompt, updatePullRequest,
+  });
 }
 
 export async function sendFollowUpPrompt(

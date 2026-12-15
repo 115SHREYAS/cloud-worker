@@ -94,7 +94,7 @@ export class AgentSession {
     const projectInstructions = provider === "claude"
       ? "Read and follow the repository's CLAUDE.md and AGENTS.md if present. "
       : "";
-    const promptWithGuideline = `${prompt.trim()}\n\n---\nWorkflow note: ${projectInstructions}When your changes are complete, please write a single-line conventional commit message summarizing the changes (e.g. "feat(auth): add token refresh support") into /tmp/.pr_title`;
+    const promptWithGuideline = `${prompt.trim()}\n\n---\nWorkflow note: ${projectInstructions}Leave branch pushes and PR creation to Cloud Worker. When your changes are complete, please write a single-line conventional commit message summarizing the changes (e.g. "feat(auth): add token refresh support") into /tmp/.pr_title`;
     await this.sandbox.writeFile(promptFilePath, promptWithGuideline);
 
     let execResult: { exitCode: number | null; stdout: string; stderr: string };
@@ -303,7 +303,7 @@ export class AgentSession {
       if (taskId) await this.config.onEvent?.([event.data]);
     };
 
-    await this.sandbox.writeFile(promptPath, `Leave commits to Cloud Worker.\n\n${prompt.trim()}`);
+    await this.sandbox.writeFile(promptPath, `Leave commits, pushes and PR creation to Cloud Worker.\n\n${prompt.trim()}`);
     try {
       const command = `node '${OPENCODE_RUNNER}' '${promptPath}' ${isContinue} '${openCodeRuntimeModel(this.config.model)}'`;
       const result = await this.sandbox.exec(command, {

@@ -127,7 +127,7 @@ When `turn > 1`, always pass `isContinue: true` to `AgentSession.run`:
   echo "<base64_message>" | base64 -d | git commit -F -
   ```
   Fallback to `git commit -m "<sanitized_title>"` if the pipe exits non-zero.
-- **Pull Requests**: Create the PR on Turn 1. On subsequent turns, `git push origin <workingBranch>` automatically updates the existing open PR. Do not open duplicate PRs.
+- **Pull Requests**: Push changes to the task branch and save a cumulative review. Open a PR only when the user confirms publication in Changes. Resume expired chats from the verified remote commit. Further pushes to a published branch update its open PR.
 
 ### 5. Domain Contracts First
 Always update types and Zod schemas in `packages/shared` first before touching `apps/server` or `apps/web`. Run `bun test` in `packages/shared` to confirm discriminated union parsing and backwards compatibility.

@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import type { Task, TaskStatus } from "@cloud-worker/shared";
+import { useState, useEffect, useRef, useImperativeHandle } from "react";
+import type { Task, TaskStatus, BranchReview } from "@cloud-worker/shared";
 import { useTaskStream } from "../hooks/useTaskStream";
-import { sendFollowUpPrompt, finishTaskSession } from "../lib/api";
+import { sendFollowUpPrompt, finishTaskSession, resumeTask } from "../lib/api";
 import { TerminalView } from "./TerminalView";
-import { DiffViewer } from "./DiffViewer";
+import { ReviewPanel } from "./ReviewPanel";
 import { AgentStreamView } from "./AgentStreamView";
 import {
   ArrowUp, Check, Clock3, ExternalLink, FileDiff, GitBranch,
@@ -53,28 +53,50 @@ function useWarmCountdown(expiresAt?: string, isWaiting?: boolean) {
   return isWaiting ? secondsLeft : null;
 }
 
+interface ReviewComposer {
+  mention: (location: string) => void;
+}
+
 function FollowUpComposer({
+  ref,
   taskId,
   status,
   currentTurn,
   queuedPrompt,
   warmExpiresAt,
+  resume,
+  published,
   onRefresh,
 }: {
+  ref: React.Ref<ReviewComposer>;
   taskId: string;
   status: TaskStatus;
   currentTurn: number;
   queuedPrompt: string | null;
   warmExpiresAt?: string;
+  resume?: BranchReview;
+  published: boolean;
   onRefresh?: () => void;
 }) {
   const [prompt, setPrompt] = useState("");
   const [operation, setOperation] = useState<"submitting" | "finishing" | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  useImperativeHandle(ref, () => ({
+    mention(location) {
+      setPrompt(text => (text.trim() ? text.trimEnd() + "\n" : "") + location + " ");
+      setNotice(null);
+      requestAnimationFrame(() => {
+        const input = textarea.current;
+        input?.focus();
+        input?.setSelectionRange(input.value.length, input.value.length);
+      });
+    },
+  }));
   const isWaiting = status === "waiting_input";
-  const canSend = status === "running" || isWaiting;
+  const canSend = status === "running" || isWaiting || !!resume;
   const countdown = useWarmCountdown(warmExpiresAt, isWaiting);
-  const sendLabel = !canSend ? "Send when agent starts" :
+  const sendLabel = resume ? "Start a new sandbox and request changes" : !canSend ? "Send when agent starts" :
     isWaiting ? "Send follow-up" : queuedPrompt ? "Queue another follow-up" : "Queue follow-up";
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -85,6 +107,12 @@ function FollowUpComposer({
     setOperation("submitting");
     setNotice(null);
     try {
+      if (resume) {
+        if (published && !window.confirm("Start a new sandbox and push these changes to the existing pull request?")) return;
+        await resumeTask(taskId, resume, trimmed, published);
+        onRefresh?.();
+        return;
+      }
       const result = await sendFollowUpPrompt(taskId, trimmed);
       // The existing endpoint can return a no-op when the sandbox expires while sending.
       if (!result.success || result.message === "Task session is not active.") {
@@ -124,7 +152,13 @@ function FollowUpComposer({
   return (
     <div className="w-full shrink-0 bg-background px-3 pt-2 pb-3 sm:px-6 sm:pb-5">
       <form onSubmit={handleSubmit} className="cw-composer mx-auto w-full max-w-[var(--workspace-content-width)]">
-        {queuedPrompt && (
+        {resume && (
+          <div className="flex flex-wrap items-center gap-x-2 border-b border-line px-3 py-2 text-xs text-zinc-400">
+            <span className="text-zinc-200">Request changes</span>
+            Starts a new sandbox from {resume.head?.slice(0, 7)} on this branch.{published && " Pushes will update the open PR."}
+          </div>
+        )}
+        {!resume && queuedPrompt && (
           <div className="flex min-w-0 items-center gap-2 border-b border-line px-3 py-2 text-xs text-zinc-400">
             <Clock3 size={14} className="shrink-0 text-accent" />
             <span className="shrink-0 text-zinc-200">Queued</span>
@@ -148,6 +182,7 @@ function FollowUpComposer({
 
         <div className="px-3 pt-3">
           <textarea
+            ref={textarea}
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={(event) => {
@@ -158,7 +193,7 @@ function FollowUpComposer({
             }}
             aria-label="Follow-up prompt"
             rows={2}
-            placeholder={canSend ? "Write a follow-up…" : "Draft a follow-up…"}
+            placeholder={resume ? "What would you like to change?" : canSend ? "Write a follow-up…" : "Draft a follow-up…"}
             className="block w-full resize-y bg-transparent text-sm leading-relaxed text-zinc-100 placeholder-zinc-500 focus:outline-hidden max-h-[25dvh]"
           />
         </div>
@@ -168,7 +203,7 @@ function FollowUpComposer({
             {notice ? (
               <span role={notice.error ? "alert" : "status"} className={notice.error ? "text-rose-300" : "text-accent"}>{notice.text}</span>
             ) : !canSend ? "You can send when the agent starts." :
-              isWaiting ? <span className="hidden sm:inline">Shift + Enter for a new line</span> : `Sends after turn ${currentTurn}`}
+              resume ? "Continue this chat" : isWaiting ? <span className="hidden sm:inline">Shift + Enter for a new line</span> : `Sends after turn ${currentTurn}`}
           </div>
           <button
             type="submit"
@@ -186,6 +221,7 @@ function FollowUpComposer({
 }
 
 export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskWorkspaceProps) {
+  const composer = useRef<ReviewComposer>(null);
   const [activeTab, setActiveTab] = useState<TaskTab>("stream");
   const [isStopping, setIsStopping] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -199,7 +235,15 @@ export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskW
   });
   const effectivePullRequestUrl = pullRequestUrl || task.pullRequestUrl;
   const currentDiff = diff ?? task.diff ?? "";
+  const latest = events.findLast(event => event.type === "review")?.review;
+  const review = latest && latest.turn >= (task.review?.turn ?? 0) ? latest : task.review;
+  const hasChanges = review?.hasChanges ?? Boolean(currentDiff);
   const taskStatus = taskStatuses[status];
+
+  useEffect(() => {
+    if ((status === "waiting_input" || isFinished) &&
+      (task.status !== status || task.review?.revision !== review?.revision)) onRefresh?.();
+  }, [status, isFinished, task.status, task.review?.revision, review?.revision, onRefresh]);
 
   useEffect(() => {
     if (pullRequestUrl && pullRequestUrl !== task.pullRequestUrl) {
@@ -266,7 +310,7 @@ export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskW
             <button key={id} type="button" className="cw-tab" aria-pressed={activeTab === id} onClick={() => setActiveTab(id)}>
               <Icon size={14} />
               {label}
-              {id === "diff" && currentDiff && <span className="size-1.5 rounded-full bg-accent" aria-label="Changes available" />}
+              {id === "diff" && hasChanges && <span className="size-1.5 rounded-full bg-accent" aria-label="Changes available" />}
             </button>
           ))}
         </div>
@@ -284,7 +328,7 @@ export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskW
           currentTurn={currentTurn}
           events={events}
           terminalBuffer={terminalBuffer}
-          diff={currentDiff}
+          hasChanges={hasChanges}
           pullRequestUrl={effectivePullRequestUrl}
           onSwitchTab={setActiveTab}
           hidden={activeTab !== "stream"}
@@ -296,13 +340,31 @@ export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskW
 
         {activeTab === "diff" && (
           <div className="flex-1 overflow-y-auto p-3 sm:p-5">
-            <div className="mx-auto max-w-5xl"><DiffViewer diff={currentDiff} /></div>
+            <ReviewPanel
+              key={review?.revision ?? "legacy"}
+              task={task}
+              review={review}
+              status={status}
+              currentTurn={currentTurn}
+              queued={!!queuedPrompt}
+              legacyDiff={currentDiff}
+              onMention={(!isFinished || review?.delivery === "pushed") ? location => composer.current?.mention(location) : undefined}
+              published={!!effectivePullRequestUrl}
+              onPublished={(url, changed) => {
+                onPullRequestAvailable?.(task.id, url);
+                if (changed) setActionError("The PR head changed during publication. Check the PR on GitHub.");
+                onRefresh?.();
+              }}
+            />
           </div>
         )}
       </div>
 
-      {!isFinished && (
+      {(!isFinished || review?.delivery === "pushed") && (
         <FollowUpComposer
+          ref={composer}
+          resume={isFinished ? review : undefined}
+          published={!!effectivePullRequestUrl}
           taskId={task.id}
           status={status}
           currentTurn={currentTurn}

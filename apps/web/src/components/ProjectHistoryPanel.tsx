@@ -455,6 +455,10 @@ export function ProjectHistoryPanel({
                               </div>
 
                               <div className="flex items-center gap-1.5 shrink-0">
+                                {!task.pullRequestUrl && task.review?.hasChanges && task.review.delivery === "pushed" &&
+                                  task.review.complete && ["waiting_input", "completed"].includes(task.status) && (
+                                    <span className="font-sans text-accent">Review</span>
+                                  )}
                                 {task.pullRequestUrl && (
                                   <a
                                     href={task.pullRequestUrl}
@@ -566,6 +570,10 @@ export function ProjectHistoryPanel({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          {!task.pullRequestUrl && task.review?.hasChanges && task.review.delivery === "pushed" &&
+                            task.review.complete && ["waiting_input", "completed"].includes(task.status) && (
+                              <span className="font-sans text-accent">Review</span>
+                            )}
                           {task.pullRequestUrl && (
                             <a
                               href={task.pullRequestUrl}

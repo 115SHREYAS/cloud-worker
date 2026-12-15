@@ -1,5 +1,5 @@
-import { pgTable, text, integer, real, timestamp, jsonb, boolean, index } from "drizzle-orm/pg-core";
-import type { DevicePushSubscription } from "@cloud-worker/shared";
+import { pgTable, text, integer, real, timestamp, jsonb, boolean, index, bigint } from "drizzle-orm/pg-core";
+import type { DevicePushSubscription, BranchReview } from "@cloud-worker/shared";
 import type { EncryptedPayload } from "../security/crypto.ts";
 
 export const users = pgTable("users", {
@@ -47,6 +47,8 @@ export const tasks = pgTable("tasks", {
   warmExpiresAt: timestamp("warm_expires_at", { withTimezone: true }),
   sandboxId: text("sandbox_id"),
   pullRequestUrl: text("pull_request_url"),
+  review: jsonb("review").$type<BranchReview>(),
+  resumedAt: bigint("resumed_at", { mode: "number" }),
   error: text("error"),
   diff: text("diff"),
   tokenInputTokens: integer("token_input_tokens"),
