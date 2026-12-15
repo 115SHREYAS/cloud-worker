@@ -10,10 +10,13 @@ import {
   type CreateTaskInput,
   type ReasoningEffort,
   type ModelOption,
+  type McpServer,
 } from "@cloud-worker/shared";
 import {
   fetchGitHubBranches,
   fetchAvailableModels,
+  mcpLibrary,
+  McpSelectionChangedError,
   type GitHubBranch,
 } from "../lib/api";
 import {
@@ -81,6 +84,25 @@ export function T3TaskComposer({
   onOpenRepositorySettings,
 }: T3TaskComposerProps) {
   const [prompt, setPrompt] = useState("");
+  const [servers, setServers] = useState<McpServer[] | null>(null);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [mcpUnavailable, setMcpUnavailable] = useState(false);
+  const [mcpConflicts, setMcpConflicts] = useState(0);
+
+  useEffect(() => {
+    if (settingsOpen) return;
+    let active = true;
+    mcpLibrary().then((library) => {
+      if (!active) return;
+      setServers(library.servers.filter((server) => server.enabled));
+      setMcpUnavailable(false);
+    }).catch(() => {
+      if (!active) return;
+      setServers([]);
+      setMcpUnavailable(true);
+    });
+    return () => { active = false; };
+  }, [settingsOpen, mcpConflicts]);
 
   const [harness, setHarness] = useState(() => resolveTaskProvider(defaultModel));
   const [selectedModelId, setSelectedModelId] = useState(() => resolveClaudeModel(defaultModel));
@@ -252,7 +274,7 @@ export function T3TaskComposer({
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!selectedRepo || !selectedModelObj) return;
+    if (!selectedRepo || !selectedModelObj || !servers) return;
     if (!prompt.trim() || isSubmitting || isFetchingBranches) return;
 
     await onSubmit({
@@ -263,8 +285,16 @@ export function T3TaskComposer({
         installationId: selectedRepo.installationId,
       },
       prompt: prompt.trim(),
+      mcpServers: servers.filter(({ id }) => !excluded.includes(id)).map(({ id, version }) => ({ id, version })),
       model: selectedModelObj.id,
       reasoningEffort: selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
+    }).catch((err: unknown) => {
+      if (err instanceof McpSelectionChangedError) {
+        setServers(null);
+        setMcpConflicts((count) => count + 1);
+      } else {
+        alert(err instanceof Error ? err.message : "Failed to create task");
+      }
     });
   };
 
@@ -535,6 +565,24 @@ export function T3TaskComposer({
             className="block w-full resize-none bg-transparent text-sm leading-relaxed text-zinc-100 placeholder-zinc-500 focus:outline-hidden sm:text-base"
           />
 
+          {mcpConflicts > 0 && !mcpUnavailable && (
+            <p role="status" className="mb-2 text-xs text-amber-300">
+              {servers ? "Your MCP servers changed. Review the selection before submitting again." : "Refreshing MCP servers…"}
+            </p>
+          )}
+          {servers && servers.length > 0 && (
+            <div role="group" aria-label="MCP servers for this task" className="mb-3 flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
+              <span className="mr-1">MCP</span>
+              {servers.map(({ id, name, allowedTools }) => (
+                <button type="button" key={id} aria-pressed={!excluded.includes(id)} title={allowedTools.join(", ")}
+                  onClick={() => setExcluded((ids) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id])}
+                  className="flex cursor-pointer items-center gap-1 rounded-md border border-line bg-panel px-2 py-1 hover:text-foreground aria-pressed:text-accent">
+                  {!excluded.includes(id) && <Check size={12} aria-hidden="true" />}{name}
+                </button>
+              ))}
+            </div>
+          )}
+          {mcpUnavailable && <p role="status" className="mb-2 text-xs text-amber-300">Could not load MCP servers. This task will run without them.</p>}
           <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center gap-1 border-t border-line pt-2.5 min-[375px]:grid-cols-[2.75rem_minmax(0,1fr)_6.25rem_2.75rem] sm:grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] sm:gap-2">
             <label className="cw-composer-trigger relative grid size-11 place-items-center sm:size-9" title={providers[harness].name}>
               <ProviderIcon provider={harness} />
@@ -606,7 +654,7 @@ export function T3TaskComposer({
 
             <button
               type="submit"
-              disabled={!selectedModelObj || !prompt.trim() || isSubmitting || isFetchingBranches}
+              disabled={!servers || !selectedModelObj || !prompt.trim() || isSubmitting || isFetchingBranches}
               className="cw-button cw-button-primary col-start-3 row-start-1 size-11 p-0 min-[375px]:col-start-auto min-[375px]:row-start-auto sm:ml-1 sm:size-9"
               aria-label="Start task"
               title="Start task"

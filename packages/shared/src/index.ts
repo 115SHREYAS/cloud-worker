@@ -1,6 +1,7 @@
 export * from "./task";
 export * from "./skills";
 export * from "./push";
+export * from "./mcp";
 export * from "./events";
 export * from "./sandbox";
 export * from "./tools";

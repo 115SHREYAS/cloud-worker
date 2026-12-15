@@ -4,6 +4,7 @@ import type postgres from "postgres";
 import {
   users,
   skillLibraries,
+  mcpLibraries,
   tasks,
   taskLogs,
   authSessions,
@@ -16,6 +17,7 @@ describe("ensureDatabaseSchema", () => {
   const schemaTables = [
     users,
     skillLibraries,
+    mcpLibraries,
     githubInstallations,
     tasks,
     taskLogs,

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ConnectedProvider } from "./user";
+import { McpGrantsSchema } from "./mcp";
 
 export const OPENCODE_GO_MODEL = "kimi-k3";
 export const DEFAULT_OPENCODE_MODEL = `opencode-go/${OPENCODE_GO_MODEL}`;
@@ -245,6 +246,7 @@ export function getAvailableModels(
 }
 
 export const CreateTaskInputSchema = z.object({
+  mcpServers: McpGrantsSchema.optional(),
   repo: RepoRefSchema,
   prompt: z.string().min(5, "Prompt must be at least 5 characters long"),
   model: z.string().default("codex").refine(
@@ -269,6 +271,7 @@ export const TokenUsageSchema = z.object({
 export type TokenUsage = z.infer<typeof TokenUsageSchema>;
 
 export const TaskSchema = z.object({
+  mcpServers: McpGrantsSchema.optional(),
   id: z.string(),
   status: TaskStatusSchema,
   repo: RepoRefSchema,

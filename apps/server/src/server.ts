@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   CreateTaskInputSchema,
+  MCP_SELECTION_CHANGED,
   ClaudeApiKeySchema,
   resolveTaskProvider,
   OpenCodeGoKeySchema,
@@ -45,6 +46,7 @@ import { OPENCODE_PROXY_PATH, type OpenCodeInferenceProxy } from "./auth/opencod
 import type { TaskWorker } from "./queue/task-worker.ts";
 import { handleSkills } from "./skills.ts";
 import type { TaskPush } from "./task-push.ts";
+import { handleMcp, resolveGrants } from "./mcp/library.ts";
 
 export interface ServerOptions {
   port?: number;
@@ -163,6 +165,7 @@ export function createServer(options: ServerOptions) {
   const loginLimiter = new RateLimiter({ windowMs: 15 * 60_000, maxRequests: 5 });
   const skillLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
   const pushLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 30 });
+  const mcpLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 30 });
   const server = Bun.serve({
     port,
     async fetch(req: Request, server): Promise<Response> {
@@ -204,6 +207,14 @@ export function createServer(options: ServerOptions) {
             },
             { headers: CORS_HEADERS },
           );
+        }
+
+        if (path === "/api/mcp" && (method === "GET" || method === "POST")) {
+          if (!session) return unauthorized(CORS_HEADERS);
+          if (method === "POST" && !mcpLimiter.check(session.sub).allowed) {
+            return Response.json({ error: "Too many MCP requests. Try again in a minute." }, { status: 429, headers: CORS_HEADERS });
+          }
+          return await handleMcp(req, repo, session.sub, CORS_HEADERS);
         }
 
         if (path === "/api/skills" && (method === "GET" || method === "POST")) {
@@ -316,7 +327,12 @@ export function createServer(options: ServerOptions) {
           // bypass this route, and no client can supply another account's revision.
           const skillRevision = resolveTaskProvider(input.model) === "opencode"
             ? undefined : await repo.getSkillRevision(session.sub) ?? undefined;
-          const task = await repo.createTask(taskId, input, workingBranch, session.sub, skillRevision);
+          const mcpServers = await resolveGrants(repo, session.sub, input.mcpServers);
+          if (!mcpServers) {
+            return Response.json({ code: MCP_SELECTION_CHANGED, error: "Your MCP servers changed. Review your selection and try again." },
+              { status: 409, headers: CORS_HEADERS });
+          }
+          const task = await repo.createTask(taskId, { ...input, mcpServers }, workingBranch, session.sub, skillRevision);
           await queue.enqueue(taskId);
 
           return Response.json({ task }, { status: 201, headers: CORS_HEADERS });

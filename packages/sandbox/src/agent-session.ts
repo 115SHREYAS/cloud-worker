@@ -1,4 +1,5 @@
 import type { SandboxManager } from "./sandbox";
+import { mcpEnvironment } from "./mcp";
 import type {
   AgentSessionConfig,
   AgentSessionResult,
@@ -115,6 +116,9 @@ export class AgentSession {
     try {
       let res: CommandExecutionResult;
       let cliFallbackUsed = false;
+      // Raw Codex CLI diagnostics include full tool inputs and outputs.
+      const hideCliTrace = provider === "codex" && Boolean(this.config.mcpServers?.length);
+      const cliStderr = hideCliTrace ? undefined : this.config.onStderr;
 
       if (useCodexSdk) {
         // 5a. Run through the in-VM Codex SDK runner with structured event relay
@@ -140,7 +144,7 @@ export class AgentSession {
             env: cli.env,
             timeoutMs,
             onStdout: this.config.onStdout,
-            onStderr: this.config.onStderr,
+            onStderr: cliStderr,
           });
           codexResultLine = null;
           cliFallbackUsed = true;
@@ -152,7 +156,7 @@ export class AgentSession {
           stderr:
             !cliFallbackUsed && codexResultLine?.error
               ? `${res.stderr}\n[codex-sdk] ${codexResultLine.error}`.trim()
-              : res.stderr,
+              : cliFallbackUsed && hideCliTrace ? "" : res.stderr,
         };
       } else if (useClaudeSdk) {
         // 5b. Run through the in-VM Claude Agent SDK runner with structured event relay
@@ -201,7 +205,7 @@ export class AgentSession {
           env,
           timeoutMs,
           onStdout: this.config.onStdout,
-          onStderr: this.config.onStderr,
+          onStderr: cliStderr,
         });
 
         // Graceful fallback if resume failed because no previous session was found
@@ -212,21 +216,21 @@ export class AgentSession {
             res.stderr.toLowerCase().includes("could not find session") ||
             res.stderr.toLowerCase().includes("no previous"))
         ) {
-          console.warn(`[agent-session] Session resume failed, starting fresh session: ${res.stderr.trim()}`);
+          console.warn("[agent-session] Session resume failed, starting fresh session");
           const fresh = this.buildRunCommand(provider, promptFilePath, false);
           res = await this.sandbox.exec(fresh.command, {
             cwd,
             env: fresh.env,
             timeoutMs,
             onStdout: this.config.onStdout,
-            onStderr: this.config.onStderr,
+            onStderr: cliStderr,
           });
         }
 
         execResult = {
           exitCode: res.exitCode,
           stdout: res.stdout,
-          stderr: res.stderr,
+          stderr: hideCliTrace ? "" : res.stderr,
         };
       }
     } finally {
@@ -307,7 +311,7 @@ export class AgentSession {
     try {
       const command = `node '${OPENCODE_RUNNER}' '${promptPath}' ${isContinue} '${openCodeRuntimeModel(this.config.model)}'`;
       const result = await this.sandbox.exec(command, {
-        env: { CLOUD_WORKER_OPENCODE_TOKEN: token },
+        env: { CLOUD_WORKER_OPENCODE_TOKEN: token, ...mcpEnvironment(this.config.mcpServers) },
         cwd,
         timeoutMs: this.config.timeoutMs ?? 600_000,
         onStdout: async (chunk) => {
@@ -474,6 +478,7 @@ export class AgentSession {
       CW_CONTINUE: isContinue ? "1" : "0",
       CW_CWD: this.config.cwd ?? "/workspace",
       CODEX_HOME: "/home/user/.codex",
+      ...mcpEnvironment(this.config.mcpServers),
       HOME: "/home/user",
     };
 
@@ -514,6 +519,7 @@ export class AgentSession {
       CW_CWD: this.config.cwd ?? "/workspace",
       CW_SDK_VERSION: CLAUDE_SDK_VERSION,
       CW_PERSONAL_SKILLS: this.config.hasPersonalSkills ? "1" : "0",
+      ...mcpEnvironment(this.config.mcpServers),
       ...this.buildClaudeEnvironment(),
     };
 
@@ -567,6 +573,8 @@ export class AgentSession {
 
   private async injectAuth(provider: AgentProvider): Promise<void> {
     if ((this.config.provider === undefined || this.config.provider === "codex") && provider === "codex") {
+      // The CLI requires CODEX_HOME to exist even with API-key authentication.
+      await this.sandbox.exec("mkdir -p /home/user/.codex");
       if (this.config.authJson) {
         const trimmed = this.config.authJson.trim();
         const content = trimmed.startsWith("{")
@@ -574,7 +582,6 @@ export class AgentSession {
           : JSON.stringify({ token: trimmed, created_at: Date.now() }, null, 2);
 
         // Inject to /home/user/.codex/auth.json (primary for non-root E2B microVM environment)
-        await this.sandbox.exec("mkdir -p /home/user/.codex");
         await this.sandbox.writeFile("/home/user/.codex/auth.json", content);
         await this.sandbox.exec("chmod 700 /home/user/.codex && chmod 600 /home/user/.codex/auth.json");
 
@@ -655,6 +662,12 @@ export class AgentSession {
     if (provider === "codex") {
       // Non-interactive codex execution skipping confirmation prompts in the microVM
       const flags: string[] = ["--dangerously-bypass-approvals-and-sandbox"];
+      for (const { name, url } of this.config.mcpServers ?? []) {
+        // Keep connection values out of shell syntax and preserve the user's CODEX_HOME.
+        const key = "CW_MCP_" + flags.length;
+        env[key] = `mcp_servers.${name}.url=${JSON.stringify(url)}`;
+        flags.push(`-c "$${key}"`);
+      }
 
       if (this.config.model && this.config.model !== "codex" && this.config.model !== "claude") {
         flags.push(`-m "${this.config.model}"`);
@@ -671,12 +684,14 @@ export class AgentSession {
       };
     } else {
       Object.assign(env, this.buildClaudeEnvironment());
+      Object.assign(env, mcpEnvironment(this.config.mcpServers));
       const flags = [
         "--dangerously-skip-permissions",
         this.config.hasPersonalSkills ? "--setting-sources user" : "--setting-sources ''",
         "--strict-mcp-config",
         `--settings '{"disableAllHooks":true}'`,
       ];
+      if (env.CW_MCP_CONFIG) flags.push('--mcp-config "$CW_MCP_CONFIG"');
       if (env.CW_MODEL) flags.push('--model "$CW_MODEL"');
       if (env.CW_EFFORT) flags.push('--effort "$CW_EFFORT"');
 

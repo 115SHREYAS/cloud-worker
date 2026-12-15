@@ -6,6 +6,7 @@ import {
   users,
   skillLibraries,
   pushSubscriptions,
+  mcpLibraries,
   tasks,
   taskLogs,
   authSessions,
@@ -28,6 +29,8 @@ type LibraryRecord = Omit<typeof skillLibraries.$inferSelect, "userId">;
 type PushSubscriptionRecord = typeof pushSubscriptions.$inferSelect;
 
 export interface TaskRepository {
+  getMcpLibrary(userId: string): Promise<LibraryRecord | null>;
+  saveMcpLibrary(userId: string, previous: string | null, library: LibraryRecord): Promise<boolean>;
   getSkillRevision(userId: string): Promise<string | null>;
   getSkillLibrary(userId: string): Promise<LibraryRecord | null>;
   saveSkillLibrary(userId: string, previous: string | null, library: LibraryRecord): Promise<boolean>;
@@ -90,6 +93,7 @@ function mapRowToTask(row: TaskRow): TaskRecord {
     model: row.model,
     reasoningEffort: (row.reasoningEffort as ReasoningEffort) ?? undefined,
     skillRevision: row.skillRevision ?? undefined,
+    mcpServers: row.mcpServers ?? undefined,
     workingBranch: row.workingBranch,
     currentTurn: row.currentTurn ?? undefined,
     queuedPrompt: row.queuedPrompt ?? undefined,
@@ -145,6 +149,21 @@ export class DrizzleTaskRepository implements TaskRepository {
     return row ?? null;
   }
 
+  async getMcpLibrary(userId: string) {
+    const [row] = await this.db.select().from(mcpLibraries).where(eq(mcpLibraries.userId, userId));
+    return row ?? null;
+  }
+
+  async saveMcpLibrary(userId: string, previous: string | null, library: LibraryRecord) {
+    const fields = { revision: mcpLibraries.revision };
+    const rows = previous === null
+      ? await this.db.insert(mcpLibraries).values({ userId, ...library }).onConflictDoNothing().returning(fields)
+      : await this.db.update(mcpLibraries).set(library).where(and(
+          eq(mcpLibraries.userId, userId), eq(mcpLibraries.revision, previous),
+        )).returning(fields);
+    return rows.length === 1;
+  }
+
   async saveSkillLibrary(userId: string, previous: string | null, library: LibraryRecord) {
     const fields = { revision: skillLibraries.revision };
     const changed = previous === null
@@ -193,6 +212,7 @@ export class DrizzleTaskRepository implements TaskRepository {
         model: input.model,
         reasoningEffort: input.reasoningEffort ?? null,
         skillRevision,
+        mcpServers: input.mcpServers,
         workingBranch,
         createdAt: now,
         updatedAt: now,
@@ -607,6 +627,17 @@ export class MemoryTaskRepository implements TaskRepository {
   private readonly users = new Map<string, User>();
   private readonly libraries = new Map<string, LibraryRecord>();
   private readonly pushSubscriptions = new Map<string, PushSubscriptionRecord>();
+  private readonly mcpLibraries = new Map<string, LibraryRecord>();
+
+  async getMcpLibrary(userId: string) {
+    return this.mcpLibraries.get(userId) ?? null;
+  }
+
+  async saveMcpLibrary(userId: string, previous: string | null, library: LibraryRecord) {
+    if ((this.mcpLibraries.get(userId)?.revision ?? null) !== previous) return false;
+    this.mcpLibraries.set(userId, library);
+    return true;
+  }
 
   async getSkillRevision(userId: string) {
     return this.libraries.get(userId)?.revision ?? null;
@@ -652,6 +683,7 @@ export class MemoryTaskRepository implements TaskRepository {
       model: input.model,
       reasoningEffort: input.reasoningEffort,
       skillRevision,
+      mcpServers: input.mcpServers,
       workingBranch,
       createdAt: now,
       updatedAt: now,

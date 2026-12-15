@@ -1,4 +1,5 @@
 import { ProviderAuthFlowSchema, SkillListSchema, type ProviderAuthFlow, type SkillChange } from "@cloud-worker/shared";
+import { MCP_SELECTION_CHANGED, McpLibrarySchema, McpDiscoverySchema, type McpChange, type McpDiscovery, type McpLibrary } from "@cloud-worker/shared";
 import type {
   CreateTaskInput,
   Task,
@@ -34,6 +35,22 @@ export async function updateDevicePush(input: DevicePushRequest): Promise<boolea
   return result.enabled;
 }
 
+export function mcpLibrary(change: Extract<McpChange, { action: "test" }>): Promise<McpDiscovery>;
+export function mcpLibrary(change?: Exclude<McpChange, { action: "test" }>): Promise<McpLibrary>;
+export async function mcpLibrary(change?: McpChange) {
+  const response = await fetch(`${API_BASE}/api/mcp`, {
+    method: change ? "POST" : "GET",
+    signal: AbortSignal.timeout(change ? 30_000 : 10_000),
+    credentials: "include",
+    cache: "no-store",
+    headers: change ? { "Content-Type": "application/json" } : undefined,
+    body: change ? JSON.stringify(change) : undefined,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error || "Could not access your MCP servers.");
+  return change?.action === "test" ? McpDiscoverySchema.parse(data) : McpLibrarySchema.parse(data);
+}
+
 export async function skillLibrary(change?: SkillChange) {
   const res = await fetch(`${API_BASE}/api/skills`, {
     method: change ? "POST" : "GET",
@@ -66,6 +83,8 @@ export async function fetchTask(id: string): Promise<Task> {
   return data.task;
 }
 
+export class McpSelectionChangedError extends Error {}
+
 export async function createTask(input: CreateTaskInput): Promise<Task> {
   const res = await fetch(`${API_BASE}/api/tasks`, {
     method: "POST",
@@ -75,6 +94,7 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
+    if (res.status === 409 && err.code === MCP_SELECTION_CHANGED) throw new McpSelectionChangedError(err.error);
     throw new Error(err.error || `Failed to create task: ${res.statusText}`);
   }
 

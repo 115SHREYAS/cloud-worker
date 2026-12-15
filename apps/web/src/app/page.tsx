@@ -124,7 +124,7 @@ export default function DashboardPage() {
           }
 
           const section = returnUrl.searchParams.get("settings");
-          if (section === "repositories" || section === "provider") {
+          if (section === "repositories" || section === "provider" || section === "mcp" || section === "skills") {
             setSettingsTab(section);
             returnUrl.searchParams.delete("settings");
           }
@@ -207,9 +207,6 @@ export default function DashboardPage() {
       const newTask = await createTask(input);
       setTasks((prev) => [newTask, ...prev]);
       selectTask(newTask.id);
-    } catch (err) {
-      console.error("Failed to create task:", err);
-      alert(err instanceof Error ? err.message : "Failed to create task");
     } finally {
       setIsSubmittingTask(false);
     }

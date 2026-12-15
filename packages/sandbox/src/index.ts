@@ -1,5 +1,6 @@
 export * from "./sandbox";
 export * from "./skills";
+export * from "./mcp";
 export * from "./types";
 export * from "./init-workspace";
 export * from "./agent-session";
