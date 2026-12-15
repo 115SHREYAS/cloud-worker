@@ -9,3 +9,4 @@ export * from "./claude-runner-setup";
 
 export * from "./opencode";
 export * from "./claude-login";
+export * from "./antigravity";

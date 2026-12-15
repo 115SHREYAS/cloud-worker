@@ -5,8 +5,8 @@ import { SubscriptionLogin } from "../../components/SubscriptionLogin";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { useEffect, useState, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { providers } from "../../lib/providers";
-import { DEFAULT_CLAUDE_MODEL, ConnectedProviderSchema, resolveTaskProvider, type ConnectedProvider } from "@cloud-worker/shared";
+import { providers, taskProviders } from "../../lib/providers";
+import { DEFAULT_CLAUDE_MODEL, TaskProviderSchema, resolveTaskProvider, type TaskProvider } from "@cloud-worker/shared";
 import type {
   UserPublicProfile,
   GitHubInstallation,
@@ -81,7 +81,7 @@ function OnboardingWizard() {
   const [justLinked, setJustLinked] = useState(false);
 
   // Step 3 state: Agent Credentials
-  const [selectedProvider, setSelectedProvider] = useState<ConnectedProvider>("codex");
+  const [selectedProvider, setSelectedProvider] = useState<TaskProvider>("codex");
   const [authMode, setAuthMode] = useState<"subscription" | "api_key">("subscription");
   const [credentialValue, setCredentialValue] = useState("");
   const [savingCredentials, setSavingCredentials] = useState(false);
@@ -100,7 +100,7 @@ function OnboardingWizard() {
         defaultModel: selectedProvider === "claude"
           ? authMode === "subscription" ? "claude-code/sonnet" : DEFAULT_CLAUDE_MODEL
           : selectedProvider,
-        defaultAuthMode: authMode,
+        defaultAuthMode: selectedProvider === "antigravity" ? undefined : authMode,
       });
     } catch (err) {
       console.warn("Failed to mark onboarding completed:", err);
@@ -238,7 +238,7 @@ function OnboardingWizard() {
     };
   }, [currentStep, refreshGitHubState]);
 
-  const selectProvider = (provider: ConnectedProvider) => {
+  const selectProvider = (provider: TaskProvider) => {
     if (provider === selectedProvider) return;
     setSelectedProvider(provider);
     setCredentialValue("");
@@ -252,7 +252,7 @@ function OnboardingWizard() {
     e.preventDefault();
     setCredentialError(null);
 
-    if (authMode === "subscription" && selectedProvider !== "codex") return;
+    if (selectedProvider === "antigravity" || (authMode === "subscription" && selectedProvider !== "codex")) return;
     if (!credentialValue.trim()) {
       setCredentialError(authMode === "api_key" ? "Enter your API key." : "Enter your session JSON.");
       return;
@@ -567,8 +567,8 @@ function OnboardingWizard() {
               )}
 
               {/* Provider Selection */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {ConnectedProviderSchema.options.map((provider) => (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {TaskProviderSchema.options.map((provider) => (
                   <button
                     key={provider}
                     type="button"
@@ -579,15 +579,20 @@ function OnboardingWizard() {
                   >
                     <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
                       <ProviderIcon provider={provider} size={20} />
-                      {providers[provider].name}
+                      {taskProviders[provider].name}
                       {selectedProvider === provider && <Check className="ml-auto size-4 text-blue-400" />}
                     </span>
-                    <span className="mt-2 block text-xs text-zinc-400 leading-relaxed">{providers[provider].tagline}</span>
+                    <span className="mt-2 block text-xs text-zinc-400 leading-relaxed">{taskProviders[provider].tagline}</span>
                   </button>
                 ))}
               </div>
 
               {/* Auth Mode Toggle */}
+              {selectedProvider === "antigravity" ? (
+                <p className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 text-xs text-zinc-400">
+                  Google Antigravity prompts you for a one-time code when a new task starts.
+                </p>
+              ) : (
               <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -712,6 +717,7 @@ function OnboardingWizard() {
                   </div>
                 )}
               </div>
+              )}
 
               <div className="flex items-center justify-between pt-4 border-t border-zinc-900">
                 <button
@@ -728,9 +734,9 @@ function OnboardingWizard() {
                     onClick={finishOnboarding}
                     className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
                   >
-                    Configure credentials later
+                    {selectedProvider === "antigravity" ? "Open workspace" : "Configure credentials later"}
                   </button>
-                  {(authMode === "api_key" || (selectedProvider === "codex" && showManualPaste)) && (
+                  {selectedProvider !== "antigravity" && (authMode === "api_key" || (selectedProvider === "codex" && showManualPaste)) && (
                   <button
                     type="submit"
                     disabled={savingCredentials || !credentialValue.trim()}

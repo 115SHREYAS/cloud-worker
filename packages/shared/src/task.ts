@@ -1,13 +1,18 @@
 import { z } from "zod";
-import type { ConnectedProvider } from "./user";
+import { ConnectedProviderSchema, type ConnectedProvider } from "./user";
 import { McpGrantsSchema } from "./mcp";
 
 export const OPENCODE_GO_MODEL = "kimi-k3";
 export const DEFAULT_OPENCODE_MODEL = `opencode-go/${OPENCODE_GO_MODEL}`;
+export const ANTIGRAVITY_MODEL = "antigravity";
+export const TaskProviderSchema = z.enum([...ConnectedProviderSchema.options, ANTIGRAVITY_MODEL]);
+export type TaskProvider = z.infer<typeof TaskProviderSchema>;
 
 export const TaskStatusSchema = z.enum([
   "pending",
   "provisioning",
+  "awaiting_auth",
+  "awaiting_verification",
   "cloning",
   "running",
   "waiting_input",
@@ -39,7 +44,7 @@ export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 export interface ModelOption {
   id: string;
   name: string;
-  provider: ConnectedProvider;
+  provider: TaskProvider;
   description: string;
   supportsReasoning: boolean;
   defaultEffort?: ReasoningEffort;
@@ -175,6 +180,13 @@ export const AVAILABLE_MODELS: ModelOption[] = [
     supportsReasoning: false,
     requiresApiKey: true,
   },
+  {
+    id: ANTIGRAVITY_MODEL,
+    name: "Antigravity default",
+    provider: "antigravity",
+    description: "Use Google Antigravity's default model with per-task Google sign-in.",
+    supportsReasoning: false,
+  },
 
   // Claude API models
   {
@@ -206,8 +218,9 @@ export const AVAILABLE_MODELS: ModelOption[] = [
   },
 ];
 
-export function resolveTaskProvider(model: string): ConnectedProvider {
+export function resolveTaskProvider(model: string): TaskProvider {
   const id = model.toLowerCase();
+  if (id === ANTIGRAVITY_MODEL) return "antigravity";
   if (id.startsWith("opencode")) return "opencode";
   return id.includes("claude") || id.includes("anthropic") ? "claude" : "codex";
 }
@@ -229,13 +242,14 @@ export function resolveClaudeModel(model: string): string {
 
 export function getSubscriptionModels(provider?: ConnectedProvider): ModelOption[] {
   return AVAILABLE_MODELS.filter((m) => {
+    if (m.provider === "antigravity") return false;
     if (provider && m.provider !== provider) return false;
     return !m.requiresApiKey;
   });
 }
 
 export function getAvailableModels(
-  provider?: ConnectedProvider,
+  provider?: TaskProvider,
   hasApiKey = false,
 ): ModelOption[] {
   return AVAILABLE_MODELS.filter((m) => {
@@ -256,7 +270,11 @@ export const CreateTaskInputSchema = z.object({
     (model) => !model.startsWith("claude-code/") || ClaudeCodeModelSchema.safeParse(model).success,
     "Choose a Claude Code model.",
   ),
+  harness: TaskProviderSchema.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
+}).transform(({ harness, ...input }) => {
+  if (harness !== "antigravity" && resolveTaskProvider(input.model) !== "antigravity") return input;
+  return { ...input, model: ANTIGRAVITY_MODEL, reasoningEffort: undefined };
 });
 
 export type CreateTaskInput = z.infer<typeof CreateTaskInputSchema>;

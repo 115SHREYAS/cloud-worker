@@ -57,9 +57,7 @@ describe("GitHub App Integration (Phase 5)", () => {
 
   it("handles webhook signature verification and installation events", async () => {
     const repo = new MemoryTaskRepository();
-    const eventBus = new MemoryEventBus();
-    const worker = new TaskWorker(repo, eventBus);
-    const queue = new DirectTaskQueue(worker);
+    const queue = { enqueue: async () => {}, cancel: async () => false, close: async () => {} };
 
     const secret = "test-webhook-secret-123";
 
@@ -173,7 +171,8 @@ describe("GitHub App Integration (Phase 5)", () => {
       expect(createdTask?.prompt).toContain("fix the JSON parsing error in parser.ts");
     }
 
-    // 4b. Handles @cloud-worker-app: with punctuation
+    // 4b. A mention inherits the commenter's provider for task-scoped sign-in.
+    await repo.updateUser("usr_42", { defaultModel: "antigravity" });
     const appSlugCommentPayload = JSON.stringify({
       action: "created",
       sender: { id: 42 },
@@ -197,6 +196,9 @@ describe("GitHub App Integration (Phase 5)", () => {
     });
     expect(appSlugResult.handled).toBe(true);
     expect(appSlugResult.action).toBe("issue_comment.dispatched");
+    expect(await repo.getTask(appSlugResult.taskId!)).toMatchObject({
+      userId: "usr_42", model: "antigravity",
+    });
 
     permission = "read";
     const readOnlyResult = await handleGitHubWebhook({

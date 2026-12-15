@@ -1,6 +1,6 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
-import { AgentSession, SandboxManager } from "@cloud-worker/sandbox";
-import type { BranchReview } from "@cloud-worker/shared";
+import { AgentSession, SandboxManager, type ExecOptions } from "@cloud-worker/sandbox";
+import { AntigravityVerificationChallengeSchema, type BranchReview } from "@cloud-worker/shared";
 import { MemoryTaskRepository } from "./db/repository.ts";
 import { MemoryEventBus } from "./events/event-bus.ts";
 import type { GitHubTokenManager } from "./github/token-manager.ts";
@@ -26,11 +26,11 @@ const publish = { ...action, title: "Reviewed", body: "Ready", draft: true, fini
 
 afterEach(() => mock.restore());
 
-async function fixture() {
+async function fixture(model = "codex") {
   const repo = new MemoryTaskRepository();
   await repo.upsertUser({ ...user, defaultModel: "codex", defaultAuthMode: "subscription", onboardingCompleted: true });
   await repo.createTask("chat", {
-    repo: { owner: "dev", repo: "repo", branch: "main", installationId: 1 }, prompt: "Improve the UI", model: "codex",
+    repo: { owner: "dev", repo: "repo", branch: "main", installationId: 1 }, prompt: "Improve the UI", model,
   }, branch, user.id);
   const remote = { head: first, mergeBase: base, open: false, permission: "write", failPush: false };
   const pr = () => ({ number: 12, state: "open", html_url: prUrl, head: { sha: remote.head, repo: { full_name: "dev/repo" } } });
@@ -78,6 +78,86 @@ it("starts OpenCode fresh in a replacement sandbox and resumes on the next warm 
   await session.run("next edit", { isContinue: true });
   expect(commands[0]).toContain(" false ");
   expect(commands[1]).toContain(" true ");
+});
+
+it("retries an Antigravity turn after verification and saves its branch for review", async () => {
+  const f = await fixture("antigravity");
+  const files = new Map<string, string>();
+  const turns: string[] = [];
+  const login = Promise.withResolvers<void>();
+  const signInUrl = "https://accounts.google.com/o/oauth2/auth?state=test&response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback";
+  const verificationUrl = "https://accounts.google.com/v3/signin/continue?plt=test";
+  const root = "/home/user/.cloud-worker/antigravity";
+  const waitUntil = async (condition: () => boolean | Promise<boolean>) => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await condition()) return;
+      const task = await f.repo.getTask("chat");
+      if (task?.status === "failed") throw new Error(task.error);
+      await Bun.sleep(10);
+    }
+    throw new Error("The mocked Antigravity task did not reach the expected state.");
+  };
+  const exec = mock(async (command: string, options?: ExecOptions) => {
+    let stdout = "";
+    let exitCode = 0;
+    if (command.includes("FIREWALL_APPLIED")) stdout = "FIREWALL_APPLIED";
+    if (command === "git branch --show-current" || command.includes("--abbrev-ref")) stdout = branch;
+    if (command.startsWith("git rev-parse HEAD")) stdout = first;
+    if (command.startsWith("git merge-base")) stdout = base;
+    if (command.startsWith("git diff --no-ext-diff")) stdout = patch;
+    if (command.startsWith("git push")) stdout = first + "\trefs/heads/" + branch;
+    if (command.startsWith("node") && command.includes(root)) {
+      turns.push(command);
+      if (turns.length === 1) {
+        files.set(root + "/verification.json", JSON.stringify(verificationUrl));
+        exitCode = 3;
+      } else {
+        await options?.onStdout?.('{"type":"agent_message","message":"Updated the file"}\n');
+      }
+    }
+    return { exitCode, stdout, stderr: "", durationMs: 1 };
+  });
+  spyOn(SandboxManager, "create").mockResolvedValue({
+    sandboxId: "antigravity-test", prepareWorkspace: async () => {}, makeDir: async () => {},
+    exec, gitDiff: async () => patch,
+    destroy: async () => login.resolve(),
+    readFile: async (path: string) => files.get(path) ?? "",
+    writeFile: async (path: string, content: string) => files.set(path, content),
+    sandbox: {
+      files: { remove: async (path: string) => files.delete(path) },
+      commands: {
+        run: async (_command: string, options: ExecOptions) => {
+          await options.onStdout?.(signInUrl + "\n");
+          return { pid: 42, wait: () => login.promise, kill: async () => login.resolve() };
+        },
+        sendStdin: async (pid: number, input: string) => {
+          expect(pid).toBe(42);
+          expect(input).toBe("test-code\n");
+          login.resolve();
+        },
+      },
+    },
+  } as unknown as SandboxManager);
+  try {
+    await f.queue.enqueue("chat");
+    await waitUntil(() => files.has(root + "/login.json"));
+    expect(await (await f.request("antigravity-auth")).json()).toMatchObject({ challenge: { authorizationUrl: signInUrl } });
+    expect((await f.request("antigravity-auth", { code: "test-code" }, "other")).status).toBe(404);
+    expect((await f.request("antigravity-auth", { code: "test-code" })).status).toBe(204);
+    await waitUntil(async () => (await f.repo.getTask("chat"))?.status === "awaiting_verification");
+    const challenge = AntigravityVerificationChallengeSchema.parse(await (await f.request("antigravity-verification")).json());
+    expect(challenge.url).toBe(verificationUrl);
+    expect((await f.request("antigravity-verification", { challengeId: crypto.randomUUID() })).status).toBe(409);
+    expect((await f.request("antigravity-verification", { challengeId: challenge.challengeId })).status).toBe(204);
+    await waitUntil(async () => (await f.repo.getTask("chat"))?.status === "waiting_input");
+    expect(turns.map((command) => command.split(" ").at(-1))).toEqual(["false", "true"]);
+    expect((await f.repo.getLogs("chat")).filter(({ type }) => type === "turn_start")).toHaveLength(1);
+    expect((await f.repo.getTask("chat"))?.review).toMatchObject({ pushedHead: first, delivery: "pushed" });
+    const clone = exec.mock.calls.find(([command]) => command.startsWith("git clone"));
+    expect(clone?.[0]).toContain('"https://github.com/dev/repo.git"');
+    expect(clone?.[1]?.env?.GIT_CONFIG_KEY_0).toBe("http.https://github.com/dev/repo.git.extraHeader");
+    expect(f.create).not.toHaveBeenCalled();
+  } finally { f.close(); }
 });
 
 it("refreshes personal skills when queuing a new sandbox", async () => {

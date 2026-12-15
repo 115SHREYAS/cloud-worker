@@ -41,3 +41,11 @@ export const providers = {
   keyLink: string;
   keyHint: string;
 }>;
+
+export const taskProviders = {
+  ...providers,
+  antigravity: {
+    name: "Google Antigravity",
+    tagline: "Sign in with Google when each task starts.",
+  },
+};

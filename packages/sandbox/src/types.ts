@@ -3,13 +3,13 @@ import type {
   CodexSdkUsageSummary,
   ClaudeSdkUsageSummary,
   FileEntry,
-  ConnectedProvider,
+  TaskProvider,
   StreamEvent,
 } from "@cloud-worker/shared";
 
 export type AgentSdkUsageSummary = CodexSdkUsageSummary | ClaudeSdkUsageSummary;
 
-export type AgentProvider = ConnectedProvider;
+export type AgentProvider = TaskProvider;
 
 export interface SandboxManagerConfig {
   template?: string;
@@ -64,6 +64,7 @@ export type AgentAuthentication =
   | { provider?: "codex"; authJson?: string; apiKey?: string }
   | { provider: "claude"; claudeProxy: ClaudeProxyConnection }
   | { provider: "opencode"; openCodeProxy: OpenCodeProxyConnection }
+  | { provider: "antigravity" }
   | { provider: "claude"; nativeLogin: true };
 
 export type AgentSessionConfig = AgentAuthentication & {
@@ -93,6 +94,7 @@ export interface AgentSessionResult {
   diff: string;
   durationMs: number;
   refreshedAuthJson?: string;
+  needsAntigravityVerification?: boolean;
   /** Real token usage reported by the Codex SDK on the final turn (undefined for CLI runs). */
   sdkUsage?: AgentSdkUsageSummary;
   /** Final agent message text reported by the Codex SDK for the turn. */

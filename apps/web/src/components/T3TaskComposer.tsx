@@ -2,9 +2,9 @@
 
 import { useState, useRef, useEffect, useMemo } from "react";
 import {
-  ConnectedProviderSchema,
+  TaskProviderSchema,
   resolveTaskProvider,
-  type ConnectedProvider,
+  type TaskProvider,
   getAvailableModels,
   resolveClaudeModel,
   type CreateTaskInput,
@@ -29,7 +29,7 @@ import {
   Loader2,
   ArrowRight,
 } from "lucide-react";
-import { providers } from "../lib/providers";
+import { taskProviders } from "../lib/providers";
 import { ProviderIcon } from "./ProviderIcon";
 
 export interface InstalledRepoItem {
@@ -107,7 +107,7 @@ export function T3TaskComposer({
   const [harness, setHarness] = useState(() => resolveTaskProvider(defaultModel));
   const [selectedModelId, setSelectedModelId] = useState(() => resolveClaudeModel(defaultModel));
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("medium");
-  const [catalog, setCatalog] = useState<{ provider: ConnectedProvider; models: ModelOption[]; error?: string } | null>(null);
+  const [catalog, setCatalog] = useState<{ provider: TaskProvider; models: ModelOption[]; error?: string } | null>(null);
   const [previousDefault, setPreviousDefault] = useState(defaultModel);
   if (previousDefault !== defaultModel) {
     setPreviousDefault(defaultModel);
@@ -249,6 +249,7 @@ export function T3TaskComposer({
   }, []);
 
   const currentCatalog = catalog?.provider === harness ? catalog : null;
+  const supportsMcp = harness !== "antigravity";
   const harnessModels = currentCatalog?.models ?? [];
   // A subscription can expire while the composer is open. Don't select
   // a billable API model on the user's behalf.
@@ -274,7 +275,8 @@ export function T3TaskComposer({
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!selectedRepo || !selectedModelObj || !servers) return;
+    const taskServers = supportsMcp ? servers : [];
+    if (!selectedRepo || !selectedModelObj || !taskServers) return;
     if (!prompt.trim() || isSubmitting || isFetchingBranches) return;
 
     await onSubmit({
@@ -285,7 +287,7 @@ export function T3TaskComposer({
         installationId: selectedRepo.installationId,
       },
       prompt: prompt.trim(),
-      mcpServers: servers.filter(({ id }) => !excluded.includes(id)).map(({ id, version }) => ({ id, version })),
+      mcpServers: taskServers.filter(({ id }) => !excluded.includes(id)).map(({ id, version }) => ({ id, version })),
       model: selectedModelObj.id,
       reasoningEffort: selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
     }).catch((err: unknown) => {
@@ -565,12 +567,12 @@ export function T3TaskComposer({
             className="block w-full resize-none bg-transparent text-sm leading-relaxed text-zinc-100 placeholder-zinc-500 focus:outline-hidden sm:text-base"
           />
 
-          {mcpConflicts > 0 && !mcpUnavailable && (
+          {supportsMcp && mcpConflicts > 0 && !mcpUnavailable && (
             <p role="status" className="mb-2 text-xs text-amber-300">
               {servers ? "Your MCP servers changed. Review the selection before submitting again." : "Refreshing MCP servers…"}
             </p>
           )}
-          {servers && servers.length > 0 && (
+          {supportsMcp && servers && servers.length > 0 && (
             <div role="group" aria-label="MCP servers for this task" className="mb-3 flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
               <span className="mr-1">MCP</span>
               {servers.map(({ id, name, allowedTools }) => (
@@ -582,16 +584,16 @@ export function T3TaskComposer({
               ))}
             </div>
           )}
-          {mcpUnavailable && <p role="status" className="mb-2 text-xs text-amber-300">Could not load MCP servers. This task will run without them.</p>}
+          {supportsMcp && mcpUnavailable && <p role="status" className="mb-2 text-xs text-amber-300">Could not load MCP servers. This task will run without them.</p>}
           <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center gap-1 border-t border-line pt-2.5 min-[375px]:grid-cols-[2.75rem_minmax(0,1fr)_6.25rem_2.75rem] sm:grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] sm:gap-2">
-            <label className="cw-composer-trigger relative grid size-11 place-items-center sm:size-9" title={providers[harness].name}>
+            <label className="cw-composer-trigger relative grid size-11 place-items-center sm:size-9" title={taskProviders[harness].name}>
               <ProviderIcon provider={harness} />
               <ChevronDown size={9} className="pointer-events-none absolute right-0.5 bottom-1 text-zinc-500" />
               <select
                 aria-label="Provider"
                 value={harness}
                 onChange={(event) => {
-                  const provider = ConnectedProviderSchema.parse(event.target.value);
+                  const provider = TaskProviderSchema.parse(event.target.value);
                   setHarness(provider);
                   setCatalog(null);
                   setSelectedModelId(provider === resolveTaskProvider(defaultModel) ? resolveClaudeModel(defaultModel) : "");
@@ -599,8 +601,8 @@ export function T3TaskComposer({
                 }}
                 className="absolute inset-0 size-full cursor-pointer opacity-0"
               >
-                {ConnectedProviderSchema.options.map((provider) => (
-                  <option key={provider} value={provider}>{providers[provider].name}</option>
+                {TaskProviderSchema.options.map((provider) => (
+                  <option key={provider} value={provider}>{taskProviders[provider].name}</option>
                 ))}
               </select>
             </label>
@@ -654,7 +656,7 @@ export function T3TaskComposer({
 
             <button
               type="submit"
-              disabled={!servers || !selectedModelObj || !prompt.trim() || isSubmitting || isFetchingBranches}
+              disabled={(supportsMcp && !servers) || !selectedModelObj || !prompt.trim() || isSubmitting || isFetchingBranches}
               className="cw-button cw-button-primary col-start-3 row-start-1 size-11 p-0 min-[375px]:col-start-auto min-[375px]:row-start-auto sm:ml-1 sm:size-9"
               aria-label="Start task"
               title="Start task"
@@ -662,9 +664,10 @@ export function T3TaskComposer({
               {isSubmitting ? <Loader2 size={16} className="motion-safe:animate-spin" /> : <ArrowUp size={17} />}
             </button>
           </div>
+          {harness === "antigravity" && <p className="mt-2 text-xs text-zinc-400">{taskProviders.antigravity.tagline}</p>}
           {currentCatalog && !harnessModels.length && (
             <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-              {currentCatalog.error ?? `Connect ${providers[harness].name} to load your models.`}
+              {currentCatalog.error ?? `Connect ${taskProviders[harness].name} to load your models.`}
               <button type="button" onClick={onOpenProviderSettings} className="text-blue-400 hover:text-blue-300">
                 Provider settings
               </button>

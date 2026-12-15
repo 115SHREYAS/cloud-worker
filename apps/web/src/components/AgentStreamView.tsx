@@ -718,7 +718,7 @@ export function AgentStreamView({
   const [atBottom, setAtBottom] = useState(true);
   const transcriptId = useId();
   const provider = resolveTaskProvider(task.model);
-  const agentName = { claude: "Claude Code", opencode: "OpenCode", codex: "Codex" }[provider];
+  const agentName = { claude: "Claude Code", opencode: "OpenCode", codex: "Codex", antigravity: "Antigravity" }[provider];
   const modelName = AVAILABLE_MODELS.find((model) => model.id === task.model)?.name ?? task.model;
   const modelDetail = [task.model === "codex" || task.model === "claude" ? null : modelName, task.reasoningEffort ? `${task.reasoningEffort} effort` : null].filter(Boolean).join(" · ");
   const isWorking = status === "running" || status === "provisioning" || status === "cloning";

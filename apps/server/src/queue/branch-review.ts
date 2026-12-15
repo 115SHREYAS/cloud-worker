@@ -1,7 +1,18 @@
-import type { BranchReview, StreamEvent, TokenUsage } from "@cloud-worker/shared";
+import { resolveTaskProvider, type BranchReview, type StreamEvent, type TokenUsage } from "@cloud-worker/shared";
 import type { SandboxManager } from "@cloud-worker/sandbox";
 import type { TaskRecord, TaskRepository } from "../db/repository.ts";
 import { formatPullRequestBody, generatePullRequestMetadata } from "../github/index.ts";
+
+export function githubGitAuth(url: string, token: string): Record<string, string> {
+  const credentials = Buffer.from("x-access-token:" + token).toString("base64");
+  return {
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: `http.${url}.extraHeader`,
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${credentials}`,
+    GIT_CONFIG_KEY_1: "http.followRedirects",
+    GIT_CONFIG_VALUE_1: "false",
+  };
+}
 
 export function resumeContext(history: StreamEvent[], original: string, instruction: string) {
   const recent = history.flatMap(event => {
@@ -80,14 +91,15 @@ export async function saveBranchReview(
 
   let result: BranchReview;
   try {
-    const credentials = Buffer.from("x-access-token:" + await getToken()).toString("base64");
+    const token = await getToken();
     const remote = "https://github.com/" + task.repo.owner + "/" + task.repo.repo + ".git";
     const ref = "refs/heads/" + workingBranch;
+    const antigravity = resolveTaskProvider(task.model) === "antigravity";
     const push = await sandbox.exec(
-      'git push "' + remote + '" "' + head + ':' + ref + '" && git ls-remote --exit-code "' + remote + '" "' + ref + '"',
-      { cwd: "/workspace", timeoutMs: 60_000, env: {
+      (antigravity ? 'git push --no-verify "' : 'git push "') + remote + '" "' + head + ':' + ref + '" && git ls-remote --exit-code "' + remote + '" "' + ref + '"',
+      { cwd: "/workspace", timeoutMs: 60_000, env: antigravity ? githubGitAuth(remote, token) : {
         GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
-        GIT_CONFIG_VALUE_0: "Authorization: Basic " + credentials,
+        GIT_CONFIG_VALUE_0: "Authorization: Basic " + Buffer.from("x-access-token:" + token).toString("base64"),
       } },
     );
     if (push.exitCode !== 0 || push.stdout.trim() !== head + "\t" + ref) throw new Error("Push not confirmed");

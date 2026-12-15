@@ -31,11 +31,74 @@ import { DirectTaskQueue } from "./queue/task-queue.ts";
 import { TaskWorker } from "./queue/task-worker.ts";
 import { createServer } from "./server.ts";
 import { createSessionToken } from "./security/session.ts";
-import { DEFAULT_OPENCODE_MODEL } from "@cloud-worker/shared";
+import { DEFAULT_OPENCODE_MODEL, TaskSchema } from "@cloud-worker/shared";
 import { OpenCodeInferenceProxy } from "./auth/opencode-inference-proxy.ts";
 import { encryptCredential, decryptCredential } from "./security/crypto.ts";
+import { z } from "zod";
 
 describe("Phase 6 Security & Hardening Controls", () => {
+  it("scopes Antigravity sign-in and verification to the task owner", async () => {
+    const repo = new MemoryTaskRepository();
+    const eventBus = new MemoryEventBus();
+    const enqueued: string[] = [];
+    const queue = {
+      enqueue: async (id: string) => { enqueued.push(id); },
+      cancel: async () => false,
+      close: async () => {},
+    };
+    const server = createServer({ port: 0, repo, eventBus, queue });
+    const tasksUrl = new URL("/api/tasks", server.url);
+    const headersFor = (sub: string) => ({
+      Authorization: `Bearer ${createSessionToken({ sub, username: sub, email: `${sub}@example.com`, avatarUrl: "" })}`,
+      "Content-Type": "application/json",
+    });
+    const owner = headersFor("antigravity-owner");
+    const other = headersFor("antigravity-other");
+    const input = { harness: "antigravity", model: "antigravity", prompt: "Add one test", repo: { owner: "example", repo: "project", branch: "release" } };
+    try {
+      const modelsRes = await fetch(new URL("/api/models?harness=antigravity", server.url), { headers: owner });
+      expect(modelsRes.status).toBe(200);
+      expect(await modelsRes.json()).toMatchObject({ models: [{ id: "antigravity", provider: "antigravity" }] });
+      expect((await fetch(new URL("/api/models?harness=unknown", server.url), { headers: owner })).status).toBe(400);
+
+      const unowned = await fetch(tasksUrl, {
+        method: "POST",
+        headers: owner,
+        body: JSON.stringify({ ...input, repo: { ...input.repo, installationId: 999999 } }),
+      });
+      expect(unowned.status).toBe(400);
+      const created = await fetch(tasksUrl, { method: "POST", headers: owner, body: JSON.stringify(input) });
+      expect(created.status).toBe(201);
+      const { task } = z.object({ task: TaskSchema }).parse(await created.json());
+      expect(enqueued).toEqual([task.id]);
+      expect((await repo.getTask(task.id))?.model).toBe("antigravity");
+
+      const authUrl = new URL(`/api/tasks/${task.id}/antigravity-auth`, server.url);
+      expect((await fetch(authUrl)).status).toBe(401);
+      expect((await fetch(authUrl, { headers: other })).status).toBe(404);
+      expect((await fetch(authUrl, { method: "POST", headers: other, body: JSON.stringify({ code: "test-code" }) })).status).toBe(404);
+      const inactive = await fetch(authUrl, { headers: owner });
+      expect(await inactive.json()).toEqual({ challenge: null });
+      expect((await fetch(authUrl, { method: "POST", headers: owner, body: JSON.stringify({ code: "test-code" }) })).status).toBe(409);
+      expect(await repo.getLogs(task.id)).toEqual([]);
+
+      const verificationUrl = new URL(`/api/tasks/${task.id}/antigravity-verification`, server.url);
+      await repo.updateTask(task.id, { status: "awaiting_verification", sandboxId: "inactive-test-sandbox" });
+      expect((await fetch(verificationUrl)).status).toBe(401);
+      expect((await fetch(verificationUrl, { headers: other })).status).toBe(404);
+      expect((await fetch(verificationUrl, { method: "POST", headers: other })).status).toBe(404);
+      expect((await fetch(verificationUrl, { method: "POST", headers: owner })).status).toBe(409);
+
+      await repo.updateTask(task.id, { status: "awaiting_auth", sandboxId: undefined });
+      await repo.saveLog(task.id, { type: "status", taskId: task.id, status: "awaiting_auth", timestamp: Date.now() });
+      const cancelled = await fetch(new URL(`/api/tasks/${task.id}/cancel`, server.url), { method: "POST", headers: owner });
+      expect(cancelled.ok).toBe(true);
+      expect((await repo.getLogs(task.id)).at(-1)).toMatchObject({ type: "status", status: "cancelled" });
+    } finally {
+      server.stop();
+    }
+  });
+
   it("connects only the session owner's Go account and requires a linked repository for tasks", async () => {
     const repo = new MemoryTaskRepository();
     await repo.upsertUser({

@@ -396,6 +396,13 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
                     {successMsg && <p role="status" className="rounded-lg border border-line bg-panel p-3 text-xs text-accent">{successMsg}</p>}
                     <ul aria-label="Model providers" className="cw-settings-list">
                       {(["codex", "claude", "opencode"] satisfies ConnectedProvider[]).map(providerRow)}
+                      <li className="flex items-center gap-3 border-t border-line px-4 py-3">
+                        <ProviderIcon provider="antigravity" size={18} />
+                        <div>
+                          <p className="text-sm font-medium text-zinc-100">Google Antigravity</p>
+                          <p className="text-xs text-zinc-400">Sign in with Google when each Antigravity task starts.</p>
+                        </div>
+                      </li>
                     </ul>
                   </div>
                 )}

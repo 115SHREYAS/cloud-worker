@@ -1,4 +1,4 @@
-import { ProviderAuthFlowSchema, SkillListSchema, type ProviderAuthFlow, type SkillChange } from "@cloud-worker/shared";
+import { AntigravityVerificationChallengeSchema, ProviderAuthFlowSchema, SkillListSchema, type ProviderAuthFlow, type SkillChange } from "@cloud-worker/shared";
 import { MCP_SELECTION_CHANGED, McpLibrarySchema, McpDiscoverySchema, type McpChange, type McpDiscovery, type McpLibrary } from "@cloud-worker/shared";
 import type {
   CreateTaskInput,
@@ -14,6 +14,9 @@ import type {
   UserSettings,
   ModelOption,
   ConnectedProvider,
+  TaskProvider,
+  AntigravityAuthChallenge,
+  AntigravityVerificationChallenge,
   DevicePushRequest,
 } from "@cloud-worker/shared";
 import { getDeviceSubscription } from "./pwa";
@@ -102,6 +105,40 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
 
   const data = (await res.json()) as { task: Task };
   return data.task;
+}
+
+export async function fetchAntigravityChallenge(taskId: string): Promise<AntigravityAuthChallenge | null> {
+  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-auth`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Could not check Google sign-in status.");
+  const data: { challenge: AntigravityAuthChallenge | null } = await res.json();
+  return data.challenge;
+}
+
+export async function submitAntigravityCode(taskId: string, code: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-auth`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || "Could not submit the Google sign-in code.");
+  }
+}
+
+export async function fetchAntigravityVerification(taskId: string): Promise<AntigravityVerificationChallenge> {
+  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-verification`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Could not load the Google verification request.");
+  return AntigravityVerificationChallengeSchema.parse(await res.json());
+}
+
+export async function retryAntigravityTurn(taskId: string, challengeId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/tasks/${taskId}/antigravity-verification`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ challengeId }),
+  });
+  if (!res.ok) throw new Error("Could not retry this turn. Refresh the task to check whether the sandbox is still active.");
 }
 
 export async function cancelTask(id: string): Promise<void> {
@@ -379,7 +416,7 @@ export async function sendTerminalInput(flowId: string, ciphertext: string) {
 }
 
 export async function fetchAvailableModels(
-  harness?: ConnectedProvider,
+  harness?: TaskProvider,
   authMode?: "subscription" | "api_key",
 ): Promise<ModelOption[]> {
   const params = new URLSearchParams();

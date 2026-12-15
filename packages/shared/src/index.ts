@@ -1,4 +1,5 @@
 export * from "./task";
+export * from "./antigravity";
 export * from "./skills";
 export * from "./push";
 export * from "./mcp";

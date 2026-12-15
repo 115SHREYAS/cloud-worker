@@ -117,7 +117,7 @@ export function LandingWalkthrough() {
           <div className="landing-hero-copy">
             <h1 id="landing-title">Run your coding agents in the cloud.</h1>
             <p>
-              Give Codex or Claude Agent a GitHub task, watch it work in an isolated
+              Give your coding agent a GitHub task, watch it work in an isolated
               Linux sandbox, and review the changes before you merge.
             </p>
             <a href="/api/auth/github" className="cw-button cw-button-primary">
@@ -132,12 +132,13 @@ export function LandingWalkthrough() {
         <section className="landing-wrap landing-providers" aria-labelledby="providers-title">
           <div>
             <h2 id="providers-title">Use the account you already have</h2>
-            <p>Use your ChatGPT, Claude Code, or OpenCode Go subscription, or connect an API key.</p>
+            <p>Use a subscription, connect an API key, or sign in to Google for each Antigravity task.</p>
           </div>
           <ul>
             <li><ProviderIcon provider="codex" size={22} /> OpenAI Codex</li>
             <li><ProviderIcon provider="claude" size={22} /> Claude Agent</li>
             <li><ProviderIcon provider="opencode" size={22} /> OpenCode</li>
+            <li><ProviderIcon provider="antigravity" size={22} /> Google Antigravity</li>
           </ul>
         </section>
 

@@ -8,6 +8,9 @@ import {
   resolveTaskProvider,
   OpenCodeGoKeySchema,
   ConnectedProviderSchema,
+  TaskProviderSchema,
+  AntigravityCodeSchema,
+  AntigravityVerificationRetrySchema,
   ProviderAuthFlowSchema,
   TerminalInputSchema,
   CLAUDE_CODE_MODELS,
@@ -20,6 +23,7 @@ import {
   type StreamEvent,
   type GitHubInstallation,
 } from "@cloud-worker/shared";
+import { SandboxManager, readAntigravityChallenge, readAntigravityVerificationUrl, submitAntigravityCode } from "@cloud-worker/sandbox";
 import { providerModels, type FetchProviderModels } from "./auth/provider-models.ts";
 import { ReviewConflict, type TaskRepository } from "./db/repository.ts";
 import { publishReview, resumeReview, ReviewError } from "./github/review.ts";
@@ -166,6 +170,7 @@ export function createServer(options: ServerOptions) {
   }
 
   const loginLimiter = new RateLimiter({ windowMs: 15 * 60_000, maxRequests: 5 });
+  const antigravityCodeLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 6 });
   const skillLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
   const pushLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 30 });
   const mcpLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 30 });
@@ -328,9 +333,13 @@ export function createServer(options: ServerOptions) {
 
           // Only authenticated task submissions opt into personal skills. Webhooks
           // bypass this route, and no client can supply another account's revision.
-          const skillRevision = resolveTaskProvider(input.model) === "opencode"
-            ? undefined : await repo.getSkillRevision(session.sub) ?? undefined;
-          const mcpServers = await resolveGrants(repo, session.sub, input.mcpServers);
+          const provider = resolveTaskProvider(input.model);
+          const skillRevision = provider === "codex" || provider === "claude"
+            ? await repo.getSkillRevision(session.sub) ?? undefined : undefined;
+          if (provider === "antigravity" && input.mcpServers?.length) {
+            return Response.json({ error: "Antigravity tasks do not support MCP servers." }, { status: 400, headers: CORS_HEADERS });
+          }
+          const mcpServers = provider === "antigravity" ? [] : await resolveGrants(repo, session.sub, input.mcpServers);
           if (!mcpServers) {
             return Response.json({ code: MCP_SELECTION_CHANGED, error: "Your MCP servers changed. Review your selection and try again." },
               { status: 409, headers: CORS_HEADERS });
@@ -371,6 +380,64 @@ export function createServer(options: ServerOptions) {
             }
             return respond({ error: "GitHub request failed. Check access and the branch, then try again." }, 502);
           }
+        }
+
+        // The short-lived Google challenge travels through the VM and this owner-only route.
+        const antigravityAuthMatch = path.match(/^\/api\/tasks\/([^/]+)\/antigravity-auth$/);
+        if (antigravityAuthMatch?.[1] && (method === "GET" || method === "POST")) {
+          if (!session) return unauthorized(CORS_HEADERS);
+          const task = await repo.getTask(antigravityAuthMatch[1]);
+          if (!task || task.userId !== session.sub || resolveTaskProvider(task.model) !== "antigravity") return taskNotFound(CORS_HEADERS);
+
+          if (method === "POST" && !antigravityCodeLimiter.check(session.sub).allowed) {
+            return Response.json({ error: "Too many sign-in attempts. Try again in a minute." }, { status: 429, headers: CORS_HEADERS });
+          }
+          const body = method === "POST" ? AntigravityCodeSchema.safeParse(await req.json().catch(() => null)) : undefined;
+          if (body && !body.success) {
+            return Response.json({ error: "Enter the one-time code shown by Google." }, { status: 400, headers: CORS_HEADERS });
+          }
+          if (task.status === "awaiting_auth" && task.sandboxId) {
+            try {
+              const sandbox = worker?.getActiveSandbox(task.id) ?? await SandboxManager.connect(task.sandboxId, undefined, 1000);
+              if (body?.success) {
+                if (await submitAntigravityCode(sandbox, body.data.code)) return new Response(null, { status: 204, headers: CORS_HEADERS });
+              } else {
+                  return Response.json({ challenge: await readAntigravityChallenge(sandbox) }, {
+                    headers: { ...CORS_HEADERS, "Cache-Control": "no-store" },
+                  });
+              }
+            } catch {
+              // The VM may already have expired or been cancelled.
+            }
+          }
+          if (method === "GET") return Response.json({ challenge: null }, { headers: CORS_HEADERS });
+          return Response.json({ error: "This sign-in challenge is no longer active." }, { status: 409, headers: CORS_HEADERS });
+        }
+
+        const verificationMatch = path.match(/^\/api\/tasks\/([^/]+)\/antigravity-verification$/);
+        if (verificationMatch?.[1] && (method === "GET" || method === "POST")) {
+          if (!session) return unauthorized(CORS_HEADERS);
+          const task = await repo.getTask(verificationMatch[1]);
+          if (!task || task.userId !== session.sub || resolveTaskProvider(task.model) !== "antigravity") return taskNotFound(CORS_HEADERS);
+
+          if (task.status === "awaiting_verification" && task.sandboxId) {
+            if (method === "POST") {
+              const input = AntigravityVerificationRetrySchema.safeParse(await req.json().catch(() => null));
+              if (input.success && worker?.retryAntigravityVerification(task.id, input.data.challengeId)) {
+                return new Response(null, { status: 204, headers: CORS_HEADERS });
+              }
+            } else if (worker) {
+              const challenge = worker.getAntigravityVerification(task.id);
+              const sandbox = worker.getActiveSandbox(task.id);
+              if (challenge && sandbox) {
+                const url = await readAntigravityVerificationUrl(sandbox);
+                if (worker.getAntigravityVerification(task.id)?.challengeId === challenge.challengeId) {
+                  return Response.json({ ...challenge, url }, { headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
+                }
+              }
+            }
+          }
+          return Response.json({ error: "This verification request is no longer active." }, { status: 409, headers: CORS_HEADERS });
         }
 
         // Task stream (SSE)
@@ -534,14 +601,21 @@ export function createServer(options: ServerOptions) {
             completedAt: new Date().toISOString(),
           });
 
-          await eventBus.publish({
+          const cancellation: StreamEvent = {
             type: "status",
             taskId,
             resumedAt: task.resumedAt,
             status: "cancelled",
             message: "Task cancelled by user",
             timestamp: Date.now(),
-          });
+          };
+          if (resolveTaskProvider(task.model) === "antigravity") {
+            if (!cancelled && task.sandboxId) {
+              await SandboxManager.connect(task.sandboxId, undefined, 1000).then((sandbox) => sandbox.destroy()).catch(() => {});
+            }
+            await repo.saveLog(taskId, cancellation);
+          }
+          await eventBus.publish(cancellation);
 
           return Response.json({ success: true, taskId, cancelled }, { headers: CORS_HEADERS });
         }
@@ -1333,7 +1407,7 @@ export function createServer(options: ServerOptions) {
         // List models filtered by agent harness
         if (path === "/api/models" && method === "GET") {
           if (!session) return unauthorized(CORS_HEADERS);
-          const parsed = ConnectedProviderSchema.nullable().safeParse(url.searchParams.get("harness"));
+          const parsed = TaskProviderSchema.nullable().safeParse(url.searchParams.get("harness"));
           if (!parsed.success) return Response.json({ error: "Unknown provider" }, { status: 400, headers: CORS_HEADERS });
           const harness = parsed.data;
           if (harness === "opencode" || harness === "claude") {
@@ -1359,7 +1433,7 @@ export function createServer(options: ServerOptions) {
 
           // Check if an API key is provided by the user for this harness
           let hasApiKey = authModeParam === "api_key";
-          if (!hasApiKey && harness) {
+          if (!hasApiKey && harness === "codex") {
             const dbRecord = await repo.getAuthSessionRecord(harness, session.sub);
             if (dbRecord?.authMode === "api_key") {
               hasApiKey = true;
