@@ -400,10 +400,10 @@ function OnboardingWizard() {
                 </div>
                 <div>
                   <h2 className="text-xs font-semibold text-zinc-200">
-                    Live stream & pull request
+                    Review your changes
                   </h2>
                   <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                    Inspect terminal logs and diffs in real time, then review the automated GitHub pull request.
+                    Inspect the saved diff, ask for edits, and create a pull request when you’re ready.
                   </p>
                 </div>
               </div>

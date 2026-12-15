@@ -65,7 +65,7 @@ function WorkspacePreview() {
                 </div>
                 <div className="landing-preview-result">
                   <span><Check size={15} /> Tests passed</span>
-                  <span><GitPullRequest size={15} /> Pull request ready</span>
+                  <span><GitPullRequest size={15} /> Ready for review</span>
                 </div>
               </>
             )}
@@ -98,7 +98,7 @@ function WorkspacePreview() {
 const workflow = [
   { icon: FolderGit2, title: "Pick a repository", description: "Connect GitHub and choose the branch your agent should start from." },
   { icon: Terminal, title: "Start a task", description: "Send a prompt to Codex or Claude Agent. Follow its terminal output and queue instructions as it works." },
-  { icon: GitPullRequest, title: "Review the diff", description: "Inspect the changes in Cloud Worker and open the pull request on GitHub for review." },
+  { icon: GitPullRequest, title: "Review the diff", description: "Review the branch, request edits, and open a GitHub pull request when you’re ready." },
 ];
 
 export function LandingWalkthrough() {

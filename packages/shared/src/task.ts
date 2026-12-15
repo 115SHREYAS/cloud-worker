@@ -270,6 +270,40 @@ export const TokenUsageSchema = z.object({
 
 export type TokenUsage = z.infer<typeof TokenUsageSchema>;
 
+const GitSha = z.string().regex(/^[a-f0-9]{40}$/);
+
+export const BranchReviewSchema = z.object({
+  revision: z.string().uuid(),
+  turn: z.number().int().positive(),
+  head: GitSha.optional(),
+  mergeBase: GitSha.optional(),
+  pushedHead: GitSha.optional(),
+  delivery: z.enum(["pending", "pushed", "local", "failed"]),
+  problem: z.string().optional(),
+  complete: z.boolean(),
+  hasChanges: z.boolean(),
+  title: z.string(),
+  body: z.string(),
+  publishingUntil: z.number().optional(),
+});
+export type BranchReview = z.infer<typeof BranchReviewSchema>;
+
+export const ReviewActionSchema = z.object({
+  revision: z.string().uuid(),
+  head: GitSha,
+});
+export const ResumeTaskSchema = ReviewActionSchema.extend({
+  prompt: z.string().trim().min(1).max(32000),
+  updatePullRequest: z.boolean().optional(),
+}).strict();
+export const PublishReviewSchema = ReviewActionSchema.extend({
+  title: z.string().trim().min(1).max(256),
+  body: z.string().max(60000),
+  draft: z.boolean(),
+  finishSession: z.boolean(),
+}).strict();
+export type PublishReview = z.infer<typeof PublishReviewSchema>;
+
 export const TaskSchema = z.object({
   mcpServers: McpGrantsSchema.optional(),
   id: z.string(),
@@ -281,6 +315,8 @@ export const TaskSchema = z.object({
   workingBranch: z.string(),
   sandboxId: z.string().optional(),
   pullRequestUrl: z.string().url().optional(),
+  review: BranchReviewSchema.optional(),
+  resumedAt: z.number().optional(),
   diff: z.string().optional(),
   tokenUsage: TokenUsageSchema.optional(),
   error: z.string().optional(),

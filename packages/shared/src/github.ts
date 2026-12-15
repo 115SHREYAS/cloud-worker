@@ -37,12 +37,14 @@ export const CreatePullRequestInputSchema = z.object({
   baseBranch: z.string().min(1).default("main"),
   title: z.string().min(1),
   body: z.string(),
+  draft: z.boolean().optional(),
 });
 export type CreatePullRequestInput = z.infer<typeof CreatePullRequestInputSchema>;
 
 export const PullRequestResultSchema = z.object({
   pullRequestNumber: z.number().int().positive(),
   pullRequestUrl: z.string().url(),
+  head: z.string().optional(),
   state: z.string().default("open"),
 });
 export type PullRequestResult = z.infer<typeof PullRequestResultSchema>;

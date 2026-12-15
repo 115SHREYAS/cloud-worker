@@ -1,7 +1,7 @@
 import type { StreamEvent, Task, TaskStatus, CreateTaskInput, GitHubInstallation, User, ReasoningEffort, ConnectedProvider, DevicePushSubscription } from "@cloud-worker/shared";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { eq, desc, asc, inArray, and, or } from "drizzle-orm";
+import { eq, desc, asc, inArray, and, or, isNull } from "drizzle-orm";
 import {
   users,
   skillLibraries,
@@ -28,6 +28,10 @@ export interface TaskRecord extends Task {
 type LibraryRecord = Omit<typeof skillLibraries.$inferSelect, "userId">;
 type PushSubscriptionRecord = typeof pushSubscriptions.$inferSelect;
 
+export class ReviewConflict extends Error {
+  constructor() { super("This chat changed. Refresh and review the latest turn."); }
+}
+
 export interface TaskRepository {
   getMcpLibrary(userId: string): Promise<LibraryRecord | null>;
   saveMcpLibrary(userId: string, previous: string | null, library: LibraryRecord): Promise<boolean>;
@@ -41,7 +45,7 @@ export interface TaskRepository {
   getTask(id: string): Promise<TaskRecord | null>;
   listTasks(limit?: number, userId?: string): Promise<TaskRecord[]>;
   listActiveTasks(limit?: number, userId?: string): Promise<TaskRecord[]>;
-  updateTask(id: string, updates: Partial<TaskRecord>): Promise<TaskRecord>;
+  updateTask(id: string, updates: Partial<TaskRecord>, expected?: TaskRecord): Promise<TaskRecord>;
   saveLog(taskId: string, event: StreamEvent): Promise<void>;
   getLogs(taskId: string): Promise<StreamEvent[]>;
   saveAuthSession(provider: ConnectedProvider, authJson: string, userId?: string, authMode?: string): Promise<void>;
@@ -100,6 +104,8 @@ function mapRowToTask(row: TaskRow): TaskRecord {
     warmExpiresAt: row.warmExpiresAt?.toISOString(),
     sandboxId: row.sandboxId ?? undefined,
     pullRequestUrl: row.pullRequestUrl ?? undefined,
+    review: row.review ?? undefined,
+    resumedAt: row.resumedAt ?? undefined,
     diff: row.diff ?? undefined,
     tokenUsage:
       row.tokenInputTokens !== null && row.tokenOutputTokens !== null && row.tokenTotalTokens !== null
@@ -266,18 +272,21 @@ export class DrizzleTaskRepository implements TaskRepository {
     return rows.map(mapRowToTask);
   }
 
-  async updateTask(id: string, updates: Partial<TaskRecord>): Promise<TaskRecord> {
+  async updateTask(id: string, updates: Partial<TaskRecord>, expected?: TaskRecord): Promise<TaskRecord> {
     const values: Record<string, unknown> = {
       updatedAt: updates.updatedAt ? new Date(updates.updatedAt) : new Date(),
     };
 
     if (updates.createdAt !== undefined) values.createdAt = new Date(updates.createdAt);
     if (updates.status !== undefined) values.status = updates.status;
-    if (updates.sandboxId !== undefined) values.sandboxId = updates.sandboxId;
+    if ("sandboxId" in updates) values.sandboxId = updates.sandboxId ?? null;
+    if ("review" in updates) values.review = updates.review ?? null;
+    if ("resumedAt" in updates) values.resumedAt = updates.resumedAt ?? null;
+    if ("skillRevision" in updates) values.skillRevision = updates.skillRevision ?? null;
     if (updates.pullRequestUrl !== undefined) values.pullRequestUrl = updates.pullRequestUrl;
     if (updates.diff !== undefined) values.diff = updates.diff;
-    if (updates.error !== undefined) values.error = updates.error;
-    if (updates.completedAt !== undefined) {
+    if ("error" in updates) values.error = updates.error ?? null;
+    if ("completedAt" in updates) {
       values.completedAt = updates.completedAt ? new Date(updates.completedAt) : null;
     }
     // Warm-session fields: the worker sends explicit `undefined` to clear, so
@@ -301,11 +310,16 @@ export class DrizzleTaskRepository implements TaskRepository {
     const updated = await this.db
       .update(tasks)
       .set(values)
-      .where(eq(tasks.id, id))
+      .where(and(eq(tasks.id, id), expected && and(
+        eq(tasks.status, expected.status),
+        expected.review ? eq(tasks.review, expected.review) : isNull(tasks.review),
+        expected.pullRequestUrl ? eq(tasks.pullRequestUrl, expected.pullRequestUrl) : isNull(tasks.pullRequestUrl),
+      )))
       .returning();
 
     const first = updated[0];
     if (!first) {
+      if (expected) throw new ReviewConflict();
       throw new Error(`Task ${id} not found to update`);
     }
     return mapRowToTask(first);
@@ -716,8 +730,12 @@ export class MemoryTaskRepository implements TaskRepository {
     return list.slice(0, limit);
   }
 
-  async updateTask(id: string, updates: Partial<TaskRecord>): Promise<TaskRecord> {
+  async updateTask(id: string, updates: Partial<TaskRecord>, expected?: TaskRecord): Promise<TaskRecord> {
     const existing = this.tasks.get(id);
+    if (expected && (existing?.status !== expected.status ||
+      existing.review !== expected.review || existing.pullRequestUrl !== expected.pullRequestUrl)) {
+      throw new ReviewConflict();
+    }
     if (!existing) {
       throw new Error(`Task ${id} not found`);
     }

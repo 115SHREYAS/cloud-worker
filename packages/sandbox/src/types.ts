@@ -48,6 +48,8 @@ export interface WorkspaceInitResult {
 
 export interface AgentRunOptions {
   isContinue?: boolean;
+  /** Chat history was reconstructed because this VM has no provider session. */
+  freshSandbox?: boolean;
 }
 
 export interface ClaudeProxyConnection {

@@ -27,7 +27,7 @@ export interface AgentStreamViewProps {
   currentTurn: number;
   events: StreamEvent[];
   terminalBuffer: string;
-  diff?: string;
+  hasChanges?: boolean;
   hidden?: boolean;
   pullRequestUrl?: string | null;
   onSwitchTab?: (tab: "terminal" | "diff") => void;
@@ -211,11 +211,11 @@ function useProcessedStreamItems({
               ? "failed"
               : "completed";
         }
-      } else if (event.type === "diff") {
+      } else if (event.type === "diff" || (event.type === "review" && event.review.hasChanges)) {
         turnGroup.items.push({
           id: `evt-diff-${i}`,
           type: "diff_update",
-          content: event.diff,
+          content: event.type === "diff" ? event.diff : undefined,
           timestamp: event.timestamp,
           turn: activeTurn,
         });
@@ -708,7 +708,7 @@ export function AgentStreamView({
   currentTurn,
   events,
   terminalBuffer,
-  diff,
+  hasChanges,
   pullRequestUrl,
   onSwitchTab,
   hidden,
@@ -781,7 +781,7 @@ export function AgentStreamView({
 
               {conversationBlocks(group.items).map((block) => {
                 if (block.kind === "activity") {
-                  return <TaskActivity key={block.id} entries={block.entries} onReviewChanges={diff && onSwitchTab ? () => onSwitchTab("diff") : undefined} />;
+                  return <TaskActivity key={block.id} entries={block.entries} onReviewChanges={hasChanges && onSwitchTab ? () => onSwitchTab("diff") : undefined} />;
                 }
 
                 const { item } = block;

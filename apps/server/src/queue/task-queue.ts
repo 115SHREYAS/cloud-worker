@@ -2,9 +2,13 @@ import { Queue, Worker } from "bullmq";
 import Redis from "ioredis";
 import type { TaskWorker } from "./task-worker.ts";
 
+function jobId(taskId: string, resumedAt?: number) {
+  return resumedAt ? taskId + "-" + resumedAt : taskId;
+}
+
 export interface TaskQueue {
-  enqueue(taskId: string): Promise<void>;
-  cancel(taskId: string): Promise<boolean>;
+  enqueue(taskId: string, resumedAt?: number): Promise<void>;
+  cancel(taskId: string, resumedAt?: number): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -13,12 +17,12 @@ export class DirectTaskQueue implements TaskQueue {
 
   constructor(private readonly worker: TaskWorker) {}
 
-  async enqueue(taskId: string): Promise<void> {
+  async enqueue(taskId: string, resumedAt?: number): Promise<void> {
     this.runningTasks.add(taskId);
     // Execute task asynchronously without blocking caller
     queueMicrotask(async () => {
       try {
-        await this.worker.processTask(taskId);
+        await this.worker.processTask(taskId, resumedAt);
       } catch (err) {
         console.error(`[direct-queue] Unhandled task failure for ${taskId}:`, err);
       } finally {
@@ -54,7 +58,7 @@ export class BullMQTaskQueue implements TaskQueue {
     this.workerInstance = new Worker(
       "cloud-worker-tasks",
       async (job) => {
-        await this.taskWorker.processTask(job.data.taskId);
+        await this.taskWorker.processTask(job.data.taskId, job.data.resumedAt);
       },
       {
         connection: this.redisConn,
@@ -63,22 +67,22 @@ export class BullMQTaskQueue implements TaskQueue {
     );
   }
 
-  async enqueue(taskId: string): Promise<void> {
+  async enqueue(taskId: string, resumedAt?: number): Promise<void> {
     await this.queue.add(
       "run-agent",
-      { taskId },
+      { taskId, resumedAt },
       {
-        jobId: taskId,
+        jobId: jobId(taskId, resumedAt),
         removeOnComplete: true,
         removeOnFail: false,
       },
     );
   }
 
-  async cancel(taskId: string): Promise<boolean> {
+  async cancel(taskId: string, resumedAt?: number): Promise<boolean> {
     const cancelledLive = this.taskWorker.cancel(taskId);
     try {
-      const job = await this.queue.getJob(taskId);
+      const job = await this.queue.getJob(jobId(taskId, resumedAt));
       if (job) {
         await job.remove();
         return true;

@@ -89,6 +89,7 @@ export function useTaskStream(
     let closeTimer: ReturnType<typeof setTimeout> | undefined;
     let active = true;
     let hasPullRequest = false;
+    let hasReview = false;
     let checkingPullRequest = false;
 
     const updatePullRequest = (url?: string) => {
@@ -98,7 +99,7 @@ export function useTaskStream(
     };
 
     const recoverPullRequest = async () => {
-      if (hasPullRequest || checkingPullRequest) return;
+      if (hasReview || hasPullRequest || checkingPullRequest) return;
       checkingPullRequest = true;
       try {
         const task = await fetchTask(taskId);
@@ -183,6 +184,10 @@ export function useTaskStream(
                   : item,
               ),
             );
+            break;
+          }
+          case "review": {
+            hasReview = true;
             break;
           }
           case "diff": {
