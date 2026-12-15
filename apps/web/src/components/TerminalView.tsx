@@ -7,26 +7,27 @@ import { Copy, Check, Eraser, ArrowDown, Terminal as TerminalIcon } from "lucide
 
 interface TerminalViewProps {
   buffer: string;
+  idle: boolean;
   onClear?: () => void;
 }
 
-export function TerminalView({ buffer, onClear }: TerminalViewProps) {
+export function TerminalView({ buffer, onClear, idle }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
-  const fitAddonRef = useRef<FitAddon | null>(null);
+  const hasOutput = buffer.length > 0;
   const writtenLengthRef = useRef<number>(0);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!containerRef.current) return;
+    if (!containerRef.current || !hasOutput) return;
 
     // Initialize xterm instance
     const term = new Terminal({
-      cursorBlink: true,
+      scrollback: 10000,
       cursorStyle: "bar",
       fontSize: 13,
       lineHeight: 1.4,
-      fontFamily: "var(--font-geist-mono), monospace",
+      fontFamily: getComputedStyle(containerRef.current).fontFamily,
       theme: {
         background: "#09090b", // zinc-950
         foreground: "#f4f4f5", // zinc-100
@@ -61,48 +62,17 @@ export function TerminalView({ buffer, onClear }: TerminalViewProps) {
     term.open(containerRef.current);
 
     terminalRef.current = term;
-    fitAddonRef.current = fitAddon;
     writtenLengthRef.current = 0;
-
-    // Initial banner
-    term.writeln("\x1b[90m┌──────────────────────────────────────────────────────────┐\x1b[0m");
-    term.writeln("\x1b[90m│\x1b[0m \x1b[1;36mCloud Worker MicroVM Session\x1b[0m \x1b[90m|\x1b[0m \x1b[32mDirect In-Guest Stream\x1b[0m  \x1b[90m│\x1b[0m");
-    term.writeln("\x1b[90m└──────────────────────────────────────────────────────────┘\x1b[0m\r\n");
-
-    // Write existing buffer immediately on mount if available
-    if (buffer) {
-      term.write(buffer);
-      writtenLengthRef.current = buffer.length;
-    }
-
-    const fitTimer = setTimeout(() => {
-      try {
-        fitAddon.fit();
-      } catch {
-        // Ignore fit errors if element not visible yet
-      }
-    }, 50);
-
-    // Resize handling
-    const resizeObserver = new ResizeObserver(() => {
-      try {
-        fitAddon.fit();
-      } catch {
-        // Ignore fit errors if element not visible
-      }
-    });
-
+    fitAddon.fit();
+    const resizeObserver = new ResizeObserver(() => fitAddon.fit());
     resizeObserver.observe(containerRef.current);
 
     return () => {
-      clearTimeout(fitTimer);
       resizeObserver.disconnect();
       term.dispose();
       terminalRef.current = null;
-      fitAddonRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [hasOutput]);
 
   // Write new chunks incrementally
   useEffect(() => {
@@ -155,7 +125,7 @@ export function TerminalView({ buffer, onClear }: TerminalViewProps) {
             type="button"
             onClick={handleScrollToBottom}
             title="Scroll to bottom" aria-label="Scroll to bottom"
-            className="cw-icon-button"
+            disabled={!hasOutput} className="cw-icon-button"
           >
             <ArrowDown className="w-3.5 h-3.5" />
           </button>
@@ -163,7 +133,7 @@ export function TerminalView({ buffer, onClear }: TerminalViewProps) {
             type="button"
             onClick={handleCopy}
             title="Copy terminal buffer" aria-label="Copy terminal buffer"
-            className="cw-icon-button"
+            disabled={!hasOutput} className="cw-icon-button"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-blue-400" /> : <Copy className="w-3.5 h-3.5" />}
           </button>
@@ -171,7 +141,7 @@ export function TerminalView({ buffer, onClear }: TerminalViewProps) {
             type="button"
             onClick={handleClear}
             title="Clear terminal" aria-label="Clear terminal"
-            className="cw-icon-button"
+            disabled={!hasOutput} className="cw-icon-button"
           >
             <Eraser className="w-3.5 h-3.5" />
           </button>
@@ -179,7 +149,13 @@ export function TerminalView({ buffer, onClear }: TerminalViewProps) {
       </div>
 
       {/* Terminal Viewport */}
-      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden p-3" />
+      {hasOutput ? (
+        <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden bg-zinc-950 p-3 font-mono" />
+      ) : (
+        <p role="status" className="p-4 font-mono text-xs text-zinc-400">
+          {idle ? "No sandbox output to show." : "Waiting for sandbox output…"}
+        </p>
+      )}
     </div>
   );
 }

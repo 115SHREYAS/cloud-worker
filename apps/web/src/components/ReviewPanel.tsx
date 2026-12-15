@@ -29,19 +29,22 @@ export function ReviewPanel({ task, review, status, currentTurn, queued, legacyD
   const revision = review?.revision;
 
   useEffect(() => {
-    if (!revision) return;
+    if (!revision || patch !== undefined) return;
     let active = true;
     fetchChanges(task.id).then(result => {
       if (!active) return;
       if (result.review?.revision !== revision) setError("The review changed. Refresh this chat.");
-      else setPatch(result.diff);
+      else {
+        setError("");
+        setPatch(result.diff);
+      }
     }).catch(() => {
       if (active) setError("Could not load changes. Reopen this tab to retry.");
     });
     return () => { active = false; };
-  }, [task.id, revision]);
+  }, [task.id, revision, patch]);
 
-  if (!review) return <div className="mx-auto max-w-5xl"><DiffViewer diff={legacyDiff} /></div>;
+  if (!review) return <div className="mx-auto max-w-[90rem]"><DiffViewer diff={legacyDiff} onMention={onMention} /></div>;
 
   const warm = status === "waiting_input";
   const ready = (warm || status === "completed") && !queued && currentTurn === review.turn;
@@ -69,7 +72,7 @@ export function ReviewPanel({ task, review, status, currentTurn, queued, legacyD
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-3">
+    <div className="mx-auto max-w-[90rem] space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 text-zinc-300">

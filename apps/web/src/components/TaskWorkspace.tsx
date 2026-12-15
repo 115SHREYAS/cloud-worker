@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useImperativeHandle } from "react";
+import { Activity, useCallback, useState, useEffect, useRef, useImperativeHandle } from "react";
 import type { Task, TaskStatus, BranchReview } from "@cloud-worker/shared";
 import { useTaskStream } from "../hooks/useTaskStream";
 import { sendFollowUpPrompt, finishTaskSession, resumeTask } from "../lib/api";
@@ -225,6 +225,7 @@ function FollowUpComposer({
 
 export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskWorkspaceProps) {
   const composer = useRef<ReviewComposer>(null);
+  const mentionLine = useCallback((location: string) => composer.current?.mention(location), []);
   const [activeTab, setActiveTab] = useState<TaskTab>("stream");
   const [isStopping, setIsStopping] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -344,12 +345,14 @@ export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskW
           hidden={activeTab !== "stream"}
         />
 
-        <div className={activeTab === "terminal" ? "flex min-h-0 flex-1 flex-col overflow-y-auto p-2 sm:p-5" : "hidden"}>
-          <TerminalView buffer={terminalOutput} onClear={clearTerminal} />
-        </div>
+        {activeTab === "terminal" && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2 sm:p-5">
+            <TerminalView buffer={terminalOutput} onClear={clearTerminal} idle={isFinished || status === "waiting_input"} />
+          </div>
+        )}
 
-        {activeTab === "diff" && (
-          <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+        <Activity mode={activeTab === "diff" ? "visible" : "hidden"}>
+          <div className="min-h-0 flex-1 overflow-y-auto p-3 [container-type:size] sm:p-5">
             <ReviewPanel
               key={review?.revision ?? "legacy"}
               task={task}
@@ -358,7 +361,7 @@ export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskW
               currentTurn={currentTurn}
               queued={!!queuedPrompt}
               legacyDiff={currentDiff}
-              onMention={(!isFinished || review?.delivery === "pushed") ? location => composer.current?.mention(location) : undefined}
+              onMention={(!isFinished || review?.delivery === "pushed") ? mentionLine : undefined}
               published={!!effectivePullRequestUrl}
               onPublished={(url, changed) => {
                 onPullRequestAvailable?.(task.id, url);
@@ -367,7 +370,7 @@ export function TaskWorkspace({ task, onRefresh, onPullRequestAvailable }: TaskW
               }}
             />
           </div>
-        )}
+        </Activity>
       </div>
 
       {(!isFinished || review?.delivery === "pushed") && (

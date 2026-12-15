@@ -1,0 +1,101 @@
+.patch {
+  --gutter: 3rem;
+  --marker: 1.5rem;
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 12px;
+  line-height: 20px;
+  color: #e6edf3;
+  border-radius: 0 0 7px 7px;
+  overflow: hidden;
+  tab-size: 4;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pair > :last-child { border-left: 1px solid #30363d; }
+.empty { background: #12141c; }
+.cell { display: flex; min-width: 0; }
+.cell:hover { background-image: linear-gradient(#ffffff07, #ffffff07); }
+
+.cell[data-kind="add"] {
+  background: #102c1c;
+  --gutter-bg: #174329;
+  --highlight: #196c39;
+  --ink: #aff5b4;
+}
+
+.cell[data-kind="delete"] {
+  background: #34171d;
+  --gutter-bg: #512029;
+  --highlight: #922c38;
+  --ink: #ffdcd7;
+}
+
+.numbers {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  user-select: none;
+  background: var(--gutter-bg);
+  color: var(--ink, #929baa);
+}
+
+.numbers span {
+  width: var(--gutter);
+  padding-right: 0.5rem;
+  text-align: right;
+}
+
+button.numbers { cursor: pointer; }
+button.numbers:focus-visible { outline-offset: -2px; }
+.numbers svg {
+  position: absolute;
+  top: 1px;
+  left: 100%;
+  width: var(--marker);
+  height: 18px;
+  border-radius: 4px;
+  padding: 1px;
+  background: #1f6feb;
+  color: white;
+  opacity: 0;
+}
+
+.cell:hover .numbers svg,
+.numbers:focus-visible svg { opacity: 1; }
+.sign {
+  flex: 0 0 var(--marker);
+  text-align: center;
+  color: var(--ink);
+  user-select: none;
+}
+
+.code, .hunk, .meta {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-right: 0.75rem;
+}
+
+.code { min-width: 0; }
+.code mark { color: inherit; background: var(--highlight); border-radius: 2px; }
+
+.hunk {
+  --width: calc(2 * var(--gutter));
+  padding-block: 4px;
+  padding-left: calc(var(--width) + var(--marker));
+  background: linear-gradient(to right, #193455 var(--width), #101f33 var(--width));
+  color: #a5c6ef;
+}
+
+.patch[data-split="true"] .hunk { --width: var(--gutter); }
+.meta { padding: 6px 12px; color: #a1a1aa; }
+
+@container (width < 36rem) {
+  .patch { --gutter: 2.25rem; --marker: 1.125rem; }
+  .numbers span { padding-right: 0.25rem; }
+  .code { padding-right: 0.25rem; }
+  .patch[data-split="true"] { --gutter: 2rem; font-size: 11px; line-height: 18px; }
+}

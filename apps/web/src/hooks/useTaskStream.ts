@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import type { StreamEvent, TaskStatus } from "@cloud-worker/shared";
 import { StreamEventSchema } from "@cloud-worker/shared";
 import { cancelTask as apiCancelTask, fetchTask } from "../lib/api";
+import { createSandboxOutput } from "../lib/sandbox-output";
 
 export interface ToolCallItem {
   callId: string;
@@ -46,7 +47,7 @@ export function useTaskStream(
   const [status, setStatus] = useState<TaskStatus>(options?.initialStatus || "pending");
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [terminalBuffer, setTerminalBuffer] = useState<string>("");
-  const [terminalOffset, setTerminalOffset] = useState(0);
+  const [terminalOutput, setTerminalOutput] = useState("");
   const [thoughts, setThoughts] = useState<Array<{ thought: string; timestamp: number }>>([]);
   const [toolCalls, setToolCalls] = useState<ToolCallItem[]>([]);
   const [diff, setDiff] = useState<string>();
@@ -62,15 +63,9 @@ export function useTaskStream(
     onChunkRef.current = options?.onChunk;
   }, [options?.onChunk]);
 
-  // Guards against duplicate structured events: the SSE route replays saved
-  // logs on every (re)connect, so an EventSource auto-reconnect mid-task
-  // re-delivers the full history. Replayed events are JSON-identical to the
-  // originals, so exact-JSON equality identifies them.
-  const seenEventKeysRef = useRef<Set<string>>(new Set());
-
   const clearTerminal = useCallback(() => {
-    setTerminalOffset(terminalBuffer.length);
-  }, [terminalBuffer.length]);
+    setTerminalOutput("");
+  }, []);
 
   const cancel = useCallback(async () => {
     if (!taskId) return;
@@ -80,11 +75,15 @@ export function useTaskStream(
 
   useEffect(() => {
     if (!taskId) return;
-    seenEventKeysRef.current = new Set();
-
     const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
     const streamUrl = `${API_BASE}/api/tasks/${taskId}/stream`;
     const eventSource = new EventSource(streamUrl);
+    const sandboxOutput = createSandboxOutput();
+    const seenEvents = new Set<string>();
+    // Reconnects replay the full log. Count raw chunks because identical
+    // writes in the same millisecond are valid within a single connection.
+    const rawCounts = new Map<string, number>();
+    let replay = new Map<string, number>();
 
     let closeTimer: ReturnType<typeof setTimeout> | undefined;
     let active = true;
@@ -119,6 +118,7 @@ export function useTaskStream(
     };
 
     eventSource.onopen = () => {
+      replay = new Map(rawCounts);
       setIsReconnecting(false);
       setIsConnected(true);
       setError(null);
@@ -135,13 +135,22 @@ export function useTaskStream(
         // Skip keepalive pings
         if (event.type === "ping") return;
 
-        // Only store structured events in the events array to prevent unbounded memory growth
-        if (event.type !== "stdout" && event.type !== "stderr") {
-          const dedupeKey = JSON.stringify(event);
-          if (seenEventKeysRef.current.has(dedupeKey)) return;
-          seenEventKeysRef.current.add(dedupeKey);
+        const key = JSON.stringify(event);
+        if (event.type === "stdout" || event.type === "stderr") {
+          const remaining = replay.get(key) ?? 0;
+          if (remaining > 0) {
+            replay.set(key, remaining - 1);
+            return;
+          }
+          rawCounts.set(key, (rawCounts.get(key) ?? 0) + 1);
+        } else {
+          if (seenEvents.has(key)) return;
+          seenEvents.add(key);
           setEvents((prev) => [...prev, event]);
         }
+
+        const chunk = sandboxOutput(event);
+        if (chunk) setTerminalOutput(prev => prev + chunk);
 
         switch (event.type) {
           case "stdout":
@@ -260,7 +269,7 @@ export function useTaskStream(
     status,
     events,
     terminalBuffer,
-    terminalOutput: terminalBuffer.slice(terminalOffset),
+    terminalOutput,
     thoughts,
     toolCalls,
     diff,
