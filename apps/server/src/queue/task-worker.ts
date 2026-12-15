@@ -5,8 +5,13 @@ import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName } from "@cloud-
 import { ClaudeApiKeySchema, ClaudeCodeModelSchema, OpenCodeGoKeySchema, OpenCodeModelSchema, resolveTaskProvider, resolveClaudeModel, type ConnectedProvider } from "@cloud-worker/shared";
 import { claudeTerminals } from "../auth/claude-terminal.ts";
 import { openCodeAccess, type OpenCodeAccess } from "../auth/opencode-session.ts";
-import { SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, installSkills, prepareOpenCode, type AgentAuthentication } from "@cloud-worker/sandbox";
+import {
+  SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, installSkills, prepareOpenCode,
+  type AgentAuthentication, type McpEndpoint,
+} from "@cloud-worker/sandbox";
 import { loadSkills } from "../skills.ts";
+import { selectedServers } from "../mcp/library.ts";
+import { withMcpTurn } from "../mcp/turn.ts";
 import { ClaudeInferenceProxy } from "../auth/claude-inference-proxy.ts";
 import type { OpenCodeInferenceProxy } from "../auth/opencode-inference-proxy.ts";
 import { withSandboxRelay } from "../auth/sandbox-relay.ts";
@@ -589,7 +594,11 @@ export class TaskWorker {
         const { owner, repo } = task.repo;
         const resetRemote = await sandbox.exec(`git remote set-url origin "https://github.com/${owner}/${repo}.git"`);
         if (resetRemote.exitCode !== 0) throw new Error("Could not prepare the repository remote for OpenCode.");
-        if (goRuntime) await prepareOpenCode(sandbox, goRuntime.proxy.baseUrl, openCode.model);
+        if (goRuntime) {
+          const servers = task.userId && task.mcpServers?.length
+            ? await selectedServers(this.repo, task.userId, task.mcpServers) : [];
+          await prepareOpenCode(sandbox, goRuntime.proxy.baseUrl, openCode.model, servers);
+        }
       }
 
       // 5. Switch to working branch
@@ -684,8 +693,9 @@ export class TaskWorker {
         const freshSandbox = restoredPrompt !== undefined;
         const agentPrompt = restoredPrompt ?? currentPrompt;
         restoredPrompt = undefined;
-        const runAgent = (agentAuth: AgentAuthentication) => AgentSession.create(taskSandbox, {
+        const runAgent = (agentAuth: AgentAuthentication, mcpServers: McpEndpoint[]) => AgentSession.create(taskSandbox, {
           ...agentAuth,
+          mcpServers,
           hasPersonalSkills: skillCount > 0,
           model: native?.slice("claude-code/".length) ?? openCode?.model ?? (provider === "claude" ? resolveClaudeModel(task.model) : task.model),
           reasoningEffort: task.reasoningEffort,
@@ -719,22 +729,26 @@ export class TaskWorker {
           },
         }).run(agentPrompt, { isContinue: turn > 1, freshSandbox });
 
-        const runTurn = async () => {
-          if (credentials.provider === "codex" || "nativeLogin" in credentials) return runAgent(credentials);
+        const runTurn = async (mcpServers: McpEndpoint[]) => {
+          if (credentials.provider === "codex" || "nativeLogin" in credentials) return runAgent(credentials, mcpServers);
           const credential = "apiKey" in credentials ? credentials.apiKey : credentials.subscription;
           if (goRuntime && openCode) {
             return goRuntime.proxy.withTurn(credential, taskId, remainingSessionMs, controller.signal,
-              (connection) => runAgent({ provider: "opencode", openCodeProxy: connection }), openCode.model);
+              (connection) => runAgent({ provider: "opencode", openCodeProxy: connection }, mcpServers), openCode.model);
           }
           return proxy.withTurn(credential, remainingSessionMs, controller.signal,
             (connection) => this.claudeProxy
-              ? runAgent({ provider: "claude", claudeProxy: connection })
+              ? runAgent({ provider: "claude", claudeProxy: connection }, mcpServers)
               : withSandboxRelay(taskSandbox, proxy, connection, remainingSessionMs,
-                  (local) => runAgent({ provider: "claude", claudeProxy: local })),
+                  (local) => runAgent({ provider: "claude", claudeProxy: local }, mcpServers)),
             openCode && { ...openCode, sessionId: taskId },
           );
         };
-        const result = await runTurn();
+        const result = await withMcpTurn(
+          taskSandbox, this.repo, task, remainingSessionMs, controller.signal,
+          (message) => this.emitAndLog({ type: "status", taskId, status: "running", message, timestamp: Date.now() }),
+          runTurn,
+        );
         await stdoutParser.end().catch(() => {});
         if (result.finalMessage) {
           lastFinalMessage = result.finalMessage;

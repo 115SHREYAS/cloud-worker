@@ -43,6 +43,12 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS "push_subscriptions_user_id_idx" ON "push_subscriptions" ("user_id")`,
 
+  `CREATE TABLE IF NOT EXISTS "mcp_libraries" (
+    "user_id" text PRIMARY KEY NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "revision" text NOT NULL,
+    "payload" jsonb NOT NULL
+  )`,
+
   `CREATE TABLE IF NOT EXISTS "github_installations" (
     "id" text PRIMARY KEY NOT NULL,
     "installation_id" integer NOT NULL UNIQUE,
@@ -67,6 +73,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     "model" text DEFAULT 'codex' NOT NULL,
     "reasoning_effort" text,
     "skill_revision" text,
+    "mcp_servers" jsonb,
     "working_branch" text NOT NULL,
     "current_turn" integer,
     "queued_prompt" text,
@@ -142,6 +149,9 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "model" text DEFAULT 'codex' NOT NULL`,
   `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "reasoning_effort" text`,
   `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "skill_revision" text`,
+  `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "mcp_servers" jsonb`,
+  `ALTER TABLE "mcp_libraries" ADD COLUMN IF NOT EXISTS "revision" text NOT NULL`,
+  `ALTER TABLE "mcp_libraries" ADD COLUMN IF NOT EXISTS "payload" jsonb NOT NULL`,
   `ALTER TABLE "skill_libraries" ADD COLUMN IF NOT EXISTS "revision" text NOT NULL`,
   `ALTER TABLE "skill_libraries" ADD COLUMN IF NOT EXISTS "payload" jsonb NOT NULL`,
   `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "working_branch" text NOT NULL`,

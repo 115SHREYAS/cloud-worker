@@ -67,6 +67,7 @@ export type AgentAuthentication =
   | { provider: "claude"; nativeLogin: true };
 
 export type AgentSessionConfig = AgentAuthentication & {
+  mcpServers?: import("./mcp").McpEndpoint[];
   hasPersonalSkills?: boolean;
   model?: string;
   reasoningEffort?: "none" | "low" | "medium" | "high";
