@@ -371,6 +371,8 @@ export function createServer(options: ServerOptions) {
             return taskNotFound(CORS_HEADERS);
           }
 
+          // Warm review sessions can be silent longer than Bun's default idle timeout.
+          server.timeout(req, 0);
           const encoder = new TextEncoder();
           let pingTimer: ReturnType<typeof setInterval> | undefined;
           let unsubscribe: (() => void) | undefined;
