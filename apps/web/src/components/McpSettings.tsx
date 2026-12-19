@@ -6,6 +6,7 @@ import {
   McpAuthSchema, McpConnectionSchema, type McpChange, type McpConnection, type McpDiscovery, type McpLibrary,
 } from "@cloud-worker/shared";
 import { mcpLibrary } from "../lib/api";
+import { WorkspaceSelect } from "./WorkspaceSelect";
 import type { importMcpConnections } from "../lib/mcp-import";
 
 const blank: McpConnection = { name: "", url: "", auth: "none" };
@@ -73,15 +74,16 @@ function ServerEditor({ initial, library, onClose, onSave }: {
         <input className={field} value={draft.url} placeholder="https://example.com/mcp" type="url" autoComplete="off"
           onChange={(event) => change({ url: event.target.value.trim() })} />
       </label>
-      <label className="block">Authentication
-        <select className={field} value={draft.auth}
-          onChange={(event) => change({ auth: McpAuthSchema.parse(event.target.value) })}>
-          <option value="none">None</option>
-          <option value="bearer">Bearer token</option>
-          <option value="x-api-key">X-API-Key</option>
-          <option value="context7_api_key">Context7 API key</option>
-        </select>
-      </label>
+      <div>Authentication
+        <WorkspaceSelect className="mt-1.5 w-full" label="Authentication" value={draft.auth} disabled={busy}
+          onChange={(auth) => change({ auth: McpAuthSchema.parse(auth) })}
+          choices={[
+            { value: "none", label: "None" },
+            { value: "bearer", label: "Bearer token" },
+            { value: "x-api-key", label: "X-API-Key" },
+            { value: "context7_api_key", label: "Context7 API key" },
+          ]} />
+      </div>
       {draft.auth !== "none" && (
         <label className="block">Credential
           <input type="password" autoComplete="new-password" className={field} value={secret} maxLength={4096}

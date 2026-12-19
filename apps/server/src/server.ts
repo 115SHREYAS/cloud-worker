@@ -46,6 +46,7 @@ import {
 } from "./security/session.ts";
 import { randomBytes } from "crypto";
 import { providerAuthRelay } from "./auth/provider-auth-relay.ts";
+import { grokBuildModels, parseGrokBuildSession, type GrokBuildClient } from "./auth/grok-build.ts";
 import { claudeTerminals } from "./auth/claude-terminal.ts";
 import { openCodeAccess, parseOpenCodeSession } from "./auth/opencode-session.ts";
 import { CLAUDE_PROXY_PATH, type ClaudeInferenceProxy } from "./auth/claude-inference-proxy.ts";
@@ -64,6 +65,7 @@ export interface ServerOptions {
   claudeProxy?: ClaudeInferenceProxy;
   openCodeProxy?: OpenCodeInferenceProxy;
   fetchProviderModels?: FetchProviderModels;
+  grokBuildClient?: GrokBuildClient;
   tokenManager?: GitHubTokenManager;
   taskLimiter?: RateLimiter;
   webhookLimiter?: RateLimiter;
@@ -78,7 +80,7 @@ function buildCorsHeaders(origin: string | null): Record<string, string> {
 
   const headers: Record<string, string> = {
     "Cache-Control": "private, no-store",
-    "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, Cookie",
     "Access-Control-Allow-Credentials": "true",
   };
@@ -151,6 +153,26 @@ export function createServer(options: ServerOptions) {
     } catch (error) {
       if (error instanceof Error && "status" in error && error.status === 404) return [];
       throw error;
+    }
+  }
+
+  async function grokSession(userId: string) {
+    const record = await repo.getAuthSessionRecord("grok-build", userId);
+    return record?.authMode === "subscription" ? parseGrokBuildSession(record.authJson) : null;
+  }
+
+  async function grokCatalog(userId: string, selectedModel?: string) {
+    const auth = await grokSession(userId);
+    if (!auth) return { error: "Sign in to Grok Build in Settings to choose a model.", status: 409 };
+    try {
+      const models = await grokBuildModels(auth.apiKey, options.grokBuildClient);
+      if (!models.length) return { error: "No supported Grok Build subscription models are available.", status: 403 };
+      if (selectedModel && !models.some(model => model.id === selectedModel)) {
+        return { error: "Choose an available model from your Grok Build subscription.", status: 400 };
+      }
+      return { models };
+    } catch {
+      return { error: "Could not load Grok Build models. Retry or sign in again in Settings.", status: 502 };
     }
   }
 
@@ -298,7 +320,12 @@ export function createServer(options: ServerOptions) {
           }
 
           const input = parsed.data;
-          if (resolveTaskProvider(input.model) === "opencode") {
+          const provider = resolveTaskProvider(input.model);
+          if (provider === "grok-build") {
+            const catalog = await grokCatalog(session.sub, input.model);
+            if (catalog.error) return Response.json({ error: catalog.error }, { status: catalog.status, headers: CORS_HEADERS });
+          }
+          if (provider === "opencode") {
             if (!input.repo.installationId) {
               return Response.json({ error: "OpenCode requires a connected GitHub repository." }, { status: 400, headers: CORS_HEADERS });
             }
@@ -333,13 +360,12 @@ export function createServer(options: ServerOptions) {
 
           // Only authenticated task submissions opt into personal skills. Webhooks
           // bypass this route, and no client can supply another account's revision.
-          const provider = resolveTaskProvider(input.model);
           const skillRevision = provider === "codex" || provider === "claude"
             ? await repo.getSkillRevision(session.sub) ?? undefined : undefined;
           if (provider === "antigravity" && input.mcpServers?.length) {
             return Response.json({ error: "Antigravity tasks do not support MCP servers." }, { status: 400, headers: CORS_HEADERS });
           }
-          const mcpServers = provider === "antigravity" ? [] : await resolveGrants(repo, session.sub, input.mcpServers);
+          const mcpServers = provider === "antigravity" || provider === "grok-build" ? [] : await resolveGrants(repo, session.sub, input.mcpServers);
           if (!mcpServers) {
             return Response.json({ code: MCP_SELECTION_CHANGED, error: "Your MCP servers changed. Review your selection and try again." },
               { status: 409, headers: CORS_HEADERS });
@@ -365,6 +391,10 @@ export function createServer(options: ServerOptions) {
               if (!taskLimiter.check(session.sub).allowed) return respond({ error: "Too many requests. Try again later." }, 429);
               if (ClaudeCodeModelSchema.safeParse(task.model).success && !claudeTerminals.has(session.sub)) {
                 return respond({ error: "Sign in to Claude Code in Settings → Provider to resume." }, 409);
+              }
+              if (resolveTaskProvider(task.model) === "grok-build") {
+                const catalog = await grokCatalog(session.sub, task.model);
+                if (catalog.error) return respond({ error: catalog.error }, catalog.status);
               }
               const pending = await resumeReview(repo, task, queue, tokenManager, input.data);
               return respond({ resumedAt: pending.resumedAt }, 202);
@@ -648,6 +678,9 @@ export function createServer(options: ServerOptions) {
             return Response.json({ error: "Invalid JSON body" }, { status: 400, headers: CORS_HEADERS });
           }
 
+          if (resolveTaskProvider(task.model) === "grok-build" && !await grokSession(session.sub)) {
+            return Response.json({ error: "Sign in to Grok Build again before continuing." }, { status: 409, headers: CORS_HEADERS });
+          }
           const promptText =
             typeof body === "object" && body !== null && "prompt" in body
               ? String((body as { prompt: unknown }).prompt).trim()
@@ -914,9 +947,12 @@ export function createServer(options: ServerOptions) {
             return Response.json({ error: "User not found" }, { status: 404, headers: CORS_HEADERS });
           }
           const connectedAt = claudeTerminals.connectedAt(user.id);
-          const configuredProviders = (await repo.listAuthSessions(user.id)).filter(
-            ({ provider, authMode }) => provider !== "claude" || (authMode === "api_key" && !connectedAt),
-          );
+          const connections = await repo.listAuthSessions(user.id);
+          const grokConnected = connections.some(c => c.provider === "grok-build") && !!await grokSession(user.id);
+          const configuredProviders = connections.filter(({ provider, authMode }) => {
+            if (provider === "grok-build") return grokConnected;
+            return provider !== "claude" || (authMode === "api_key" && !connectedAt);
+          });
           if (connectedAt) {
             configuredProviders.push({ provider: "claude", authMode: "subscription", updatedAt: connectedAt });
           }
@@ -1003,7 +1039,7 @@ export function createServer(options: ServerOptions) {
           }
 
           try {
-            const flow = await providerAuthRelay.startLoginFlow(repo, session.sub, provider.data, options.fetchProviderModels);
+            const flow = await providerAuthRelay.startLoginFlow(repo, session.sub, provider.data, options.fetchProviderModels, options.grokBuildClient);
             return Response.json({ flow: ProviderAuthFlowSchema.parse(flow) }, { headers: CORS_HEADERS });
           } catch (err) {
             console.error("[auth] Could not start provider login", err);
@@ -1108,6 +1144,13 @@ export function createServer(options: ServerOptions) {
           return Response.json({ success: true, provider: body.provider }, { headers: CORS_HEADERS });
         }
 
+        if (path === "/api/auth/session/grok-build" && method === "DELETE") {
+          if (!session) return unauthorized(CORS_HEADERS);
+          providerAuthRelay.cancelForUser(session.sub, "grok-build");
+          await repo.deleteAuthSession("grok-build", session.sub);
+          return Response.json({ ok: true }, { headers: CORS_HEADERS });
+        }
+
         // Check if auth session is configured
         const authCheckMatch = path.match(/^\/api\/auth\/session\/([^/]+)$/);
         if (authCheckMatch && method === "GET") {
@@ -1120,6 +1163,10 @@ export function createServer(options: ServerOptions) {
           }
 
           if (!session) return unauthorized(CORS_HEADERS);
+          if (provider === "grok-build") {
+            return Response.json({ provider, configured: !!await grokSession(session.sub), authMode: "subscription" },
+              { headers: CORS_HEADERS });
+          }
           const dbRecord = await repo.getAuthSessionRecord(provider, session.sub);
           const nativeClaude = provider === "claude" && claudeTerminals.has(session.sub);
           const subscribed = nativeClaude || (provider === "opencode" && dbRecord?.authMode === "subscription" &&
@@ -1410,6 +1457,11 @@ export function createServer(options: ServerOptions) {
           const parsed = TaskProviderSchema.nullable().safeParse(url.searchParams.get("harness"));
           if (!parsed.success) return Response.json({ error: "Unknown provider" }, { status: 400, headers: CORS_HEADERS });
           const harness = parsed.data;
+          if (harness === "grok-build") {
+            const catalog = await grokCatalog(session.sub);
+            return Response.json(catalog.error ? { error: catalog.error } : { models: catalog.models },
+              { status: catalog.status ?? 200, headers: CORS_HEADERS });
+          }
           if (harness === "opencode" || harness === "claude") {
             if (harness === "claude" && claudeTerminals.has(session.sub)) {
               return Response.json({ models: CLAUDE_CODE_MODELS }, { headers: CORS_HEADERS });

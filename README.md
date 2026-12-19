@@ -10,7 +10,7 @@
   <a href="#development">Development</a>
 </p>
 
-**Cloud Worker** runs Codex, Claude Code, or OpenCode on your GitHub repository in an isolated E2B microVM. Watch the terminal, review the diff, and ask for changes on the same branch.
+**Cloud Worker** runs Codex, Claude Code, OpenCode, Grok Build, or Google Antigravity on your GitHub repository in an isolated E2B microVM. Watch the terminal, review the diff, and ask for changes on the same branch.
 
 ## How it works
 
@@ -104,6 +104,8 @@ Open **Settings → MCP servers → Add server**, or choose **Try Context7** to 
 | **Codex** | Approve a device code with ChatGPT. | OpenAI API key |
 | **Claude Code** | Sign in inside the sandbox and start the task within 10 minutes. The login covers that task and its follow-ups. | Claude Console API key |
 | **OpenCode** | Approve a device code and choose an OpenCode Go workspace. | OpenCode workspace API key |
+| **[Grok Build](docs/grok-build-integration.md)** | Approve Cloud Worker in your browser to use available subscription models. | No manual key |
+| **Google Antigravity** | Sign in with Google when the task starts. | No manual key |
 
 <details>
 <summary><strong>Optional native OpenCode Go runtime</strong></summary>

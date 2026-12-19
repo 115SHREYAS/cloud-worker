@@ -19,6 +19,7 @@ export interface SandboxManagerConfig {
   envs?: Record<string, string>;
   apiKey?: string;
   allowPublicTraffic?: boolean;
+  blockPrivateEgress?: boolean;
 }
 
 export interface ExecOptions {
@@ -64,6 +65,7 @@ export type AgentAuthentication =
   | { provider?: "codex"; authJson?: string; apiKey?: string }
   | { provider: "claude"; claudeProxy: ClaudeProxyConnection }
   | { provider: "opencode"; openCodeProxy: OpenCodeProxyConnection }
+  | { provider: "grok-build"; apiKey: string }
   | { provider: "antigravity" }
   | { provider: "claude"; nativeLogin: true };
 

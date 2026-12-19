@@ -6,6 +6,7 @@ import type { TaskRepository } from "../db/repository.ts";
 import type { ModelOption, ReasoningEffort, ProviderAuthFlow, ConnectedProvider } from "@cloud-worker/shared";
 
 import { claudeTerminals } from "./claude-terminal.ts";
+import { signInGrokBuild, type GrokBuildClient } from "./grok-build.ts";
 import { signInOpenCode } from "./opencode-session.ts";
 import type { FetchProviderModels } from "./provider-models.ts";
 
@@ -72,6 +73,7 @@ class ProviderAuthRelay {
     userId: string,
     provider: ConnectedProvider,
     request?: FetchProviderModels,
+    grokBuildClient?: GrokBuildClient,
   ): Promise<ProviderAuthFlow> {
     this.cancelForUser(userId, provider);
     const flowId = crypto.randomUUID();
@@ -99,11 +101,13 @@ class ProviderAuthRelay {
       }
     }, expiresAt - now);
     timeout.unref();
-    const job = provider === "opencode"
-      ? signInOpenCode(repo, flow, signal, request)
-      : provider === "claude"
-        ? claudeTerminals.login(repo, flow, signal, (write) => { entry.write = write; })
-        : this.runCodexDeviceAuth(repo, entry);
+    const start = {
+      "grok-build": () => signInGrokBuild(repo, flow, signal, grokBuildClient),
+      opencode: () => signInOpenCode(repo, flow, signal, request),
+      claude: () => claudeTerminals.login(repo, flow, signal, (write) => { entry.write = write; }),
+      codex: () => this.runCodexDeviceAuth(repo, entry),
+    };
+    const job = start[provider]();
     void job.catch(() => {
       if (signal.aborted) return;
       flow.phase = "failed";
@@ -269,6 +273,7 @@ class ProviderAuthRelay {
     if (!entry || ["failed", "succeeded", "cancelled"].includes(entry.flow.phase)) return false;
     entry.controller.abort();
     entry.flow.phase = "cancelled";
+    delete entry.flow.authorizationUrl;
     entry.flow.message = "Sign-in was cancelled.";
 
     if (entry.process && !entry.process.killed) {

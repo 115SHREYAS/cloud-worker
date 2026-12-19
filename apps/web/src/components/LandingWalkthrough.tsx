@@ -138,6 +138,7 @@ export function LandingWalkthrough() {
             <li><ProviderIcon provider="codex" size={22} /> OpenAI Codex</li>
             <li><ProviderIcon provider="claude" size={22} /> Claude Agent</li>
             <li><ProviderIcon provider="opencode" size={22} /> OpenCode</li>
+            <li><ProviderIcon provider="grok-build" size={22} /> Grok Build</li>
             <li><ProviderIcon provider="antigravity" size={22} /> Google Antigravity</li>
           </ul>
         </section>

@@ -119,7 +119,8 @@ export function SubscriptionLogin({ provider, onConnected, disabled }: {
           <div className="flex items-center gap-2" role="status">
             <Loader2 className="size-3.5 animate-spin" />
             {flow?.phase === "verifying" ? "Verifying…" : flow?.authorizationUrl
-              ? "Waiting for approval…" : provider === "claude" ? "Starting Claude Code in E2B…" : "Getting device code…"}
+              ? "Waiting for approval…" : provider === "claude" ? "Starting Claude Code in E2B…"
+              : provider === "grok-build" ? "Preparing sign-in…" : "Getting device code…"}
             <button type="button" className="ml-auto text-zinc-400 hover:text-white" onClick={cancel}>Cancel</button>
           </div>
           {flow?.phase === "waiting_for_user" && (
@@ -135,8 +136,9 @@ export function SubscriptionLogin({ provider, onConnected, disabled }: {
                 </div>
               )}
               {flow.authorizationUrl && (
-                <a href={flow.authorizationUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300">
-                  {provider === "claude" ? "Open Claude Code’s sign-in page" : "Open authorization page"} <ExternalLink className="size-3" />
+                <a href={flow.authorizationUrl} target="_blank" rel="noopener noreferrer" className="cw-button cw-button-secondary text-xs">
+                  {provider === "claude" ? "Open Claude Code’s sign-in page" : provider === "grok-build"
+                    ? "Continue to Grok Build" : "Open authorization page"} <ExternalLink className="size-3" aria-hidden="true" />
                 </a>
               )}
               {flow.terminalPublicKey && (

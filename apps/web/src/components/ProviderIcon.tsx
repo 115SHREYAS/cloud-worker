@@ -8,6 +8,7 @@ const providerIcons = {
   // https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code
   claude: "/providers/claude-code.png",
   opencode: "/providers/opencode.svg",
+  "grok-build": "/providers/grok-build.svg",
 } satisfies Record<Exclude<ModelOption["provider"], "antigravity">, string>;
 
 export function ProviderIcon({

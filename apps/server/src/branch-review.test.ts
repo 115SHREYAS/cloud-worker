@@ -63,6 +63,57 @@ async function fixture(model = "codex") {
   return { repo, remote, worker, create, request, seed, queue, close: () => { worker.cancel("chat"); server.stop(true); } };
 }
 
+it("keeps Grok Build on the same warm branch and stops a queued turn after disconnect", async () => {
+  const f = await fixture("grok-build/composer-2.5");
+  const apiKey = "private-grok-credential";
+  const commands: string[] = [];
+  const vm = {
+    sandboxId: "grok-vm", privateEgressBlocked: true, prepareWorkspace: async () => {}, destroy: async () => {},
+    sandbox: {
+      files: { write: async () => {} },
+      commands: { run: async () => ({ stdout: "FIREWALL_APPLIED", exitCode: 0 }) },
+    },
+    exec: async (cmd: string) => {
+      commands.push(cmd);
+      const stdout = cmd.includes("--abbrev-ref") || cmd === "git branch --show-current" ? branch
+        : cmd === "git rev-parse HEAD" ? first : cmd.startsWith("git merge-base") ? base
+        : cmd.startsWith("git diff --no-ext-diff") ? patch
+        : cmd.startsWith("git push") ? first + "\trefs/heads/" + branch : "";
+      return { exitCode: 0, stdout, stderr: "" };
+    },
+  };
+  const provision = spyOn(SandboxManager, "create").mockResolvedValue(vm as unknown as SandboxManager);
+  const turns: boolean[] = [];
+  spyOn(AgentSession, "create").mockImplementation((sandbox, config) => {
+    expect(sandbox).toBe(vm as unknown as SandboxManager);
+    expect(config).toMatchObject({ provider: "grok-build", apiKey, model: "composer-2.5", mcpServers: [] });
+    return {
+      run: async (_prompt: string, options: { isContinue: boolean }) => {
+        turns.push(options.isContinue);
+        if (turns.length === 2) await f.repo.deleteAuthSession("grok-build", user.id);
+        if (turns.length <= 2) expect(f.worker.queueFollowUp("chat", "Continue the edit").queued).toBe(true);
+        return { exitCode: 0, stdout: "", stderr: "", sdkUsage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 } };
+      },
+    } as unknown as AgentSession;
+  });
+  try {
+    await f.repo.saveAuthSession("grok-build", JSON.stringify({ apiKey, apiKeyExpiresAtMs: Date.now() + 60000 }), user.id);
+    await f.worker.processTask("chat");
+    expect(turns).toEqual([false, true]);
+    expect(provision).toHaveBeenCalledTimes(1);
+    expect(provision.mock.calls[0]?.[0]?.allowPublicTraffic).toBe(false);
+    expect(provision.mock.calls[0]?.[0]?.blockPrivateEgress).toBe(true);
+    const task = await f.repo.getTask("chat");
+    expect(task?.error).toContain("connection changed");
+    expect(task?.tokenUsage).toEqual({ inputTokens: 10, outputTokens: 6, totalTokens: 16 });
+    expect(task?.review).toMatchObject({ turn: 2, delivery: "pushed", head: first });
+    expect(commands.join("\n")).not.toContain("x-access-token");
+    expect(commands.join("\n")).not.toContain("checkout -B");
+    expect(JSON.stringify(await f.repo.getLogs("chat"))).not.toContain(apiKey);
+    expect(f.create).not.toHaveBeenCalled();
+  } finally { f.close(); }
+});
+
 it("starts OpenCode fresh in a replacement sandbox and resumes on the next warm turn", async () => {
   const commands: string[] = [];
   const session = AgentSession.create({

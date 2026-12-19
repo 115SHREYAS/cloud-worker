@@ -25,6 +25,7 @@ import {
   StreamEventSchema,
 } from "@cloud-worker/shared";
 import { OPENCODE_DIR, OPENCODE_RUNNER, openCodeRuntimeModel } from "./opencode";
+import { runGrokBuild } from "./grok-build";
 import {
   ensureCodexSdkRunner,
   CODEX_RUNNER_SCRIPT,
@@ -70,6 +71,12 @@ export class AgentSession {
     const isContinue = !runOptions?.freshSandbox && (runOptions?.isContinue ?? this.config.isContinue ?? false);
 
     if (provider === "antigravity") return this.runAntigravity(prompt, { isContinue });
+    if (this.config.provider === "grok-build") {
+      const startCommit = await this.getCurrentCommit(cwd);
+      const result = await runGrokBuild(this.sandbox, this.config, prompt, isContinue);
+      const diff = result.exitCode === 0 && !this.config.signal?.aborted ? await this.captureFullDiff(cwd, startCommit) : "";
+      return { ...result, diff, durationMs: Date.now() - startTime };
+    }
     if (this.config.provider === "opencode") {
       return this.runOpenCode(prompt, isContinue, this.config.openCodeProxy.token);
     }

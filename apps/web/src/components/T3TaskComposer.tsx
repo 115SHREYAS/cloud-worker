@@ -21,7 +21,6 @@ import {
 } from "../lib/api";
 import {
   ArrowUp,
-  ChevronDown,
   GitBranch,
   FolderGit2,
   Check,
@@ -31,6 +30,7 @@ import {
 } from "lucide-react";
 import { taskProviders } from "../lib/providers";
 import { ProviderIcon } from "./ProviderIcon";
+import { WorkspaceSelect } from "./WorkspaceSelect";
 
 export interface InstalledRepoItem {
   id: number;
@@ -120,18 +120,10 @@ export function T3TaskComposer({
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
   const [selectedBranch, setSelectedBranch] = useState<string>("main");
   const [isFetchingBranches, setIsFetchingBranches] = useState(false);
-  const [branchSearch, setBranchSearch] = useState("");
-
   // Repo search for the prominent selection view
   const [repoSearch, setRepoSearch] = useState("");
 
-  // Dropdown states
-  const [isRepoPickerOpen, setIsRepoPickerOpen] = useState(false);
-  const [isBranchPickerOpen, setIsBranchPickerOpen] = useState(false);
-
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const repoDropdownRef = useRef<HTMLDivElement>(null);
-  const branchDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (settingsOpen) return;
@@ -142,8 +134,8 @@ export function T3TaskComposer({
         if (ignore) return;
         setCatalog({ provider: harness, models });
         const first = models[0];
-        if (harness === "opencode" && first) {
-          setSelectedModelId((id) => !id || id === "opencode" ? first.id : id);
+        if ((harness === "opencode" || harness === "grok-build") && first) {
+          setSelectedModelId((id) => !id || id === harness ? first.id : id);
         }
       } catch (error) {
         if (ignore) return;
@@ -217,44 +209,13 @@ export function T3TaskComposer({
     }
   }, [prompt]);
 
-  // Close dropdowns on click outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (!(e.target instanceof Node)) return;
-      if (
-        repoDropdownRef.current &&
-        !repoDropdownRef.current.contains(e.target)
-      ) {
-        setIsRepoPickerOpen(false);
-      }
-      if (
-        branchDropdownRef.current &&
-        !branchDropdownRef.current.contains(e.target as Node)
-      ) {
-        setIsBranchPickerOpen(false);
-      }
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setIsRepoPickerOpen(false);
-        setIsBranchPickerOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, []);
-
   const currentCatalog = catalog?.provider === harness ? catalog : null;
-  const supportsMcp = harness !== "antigravity";
+  const supportsMcp = harness !== "antigravity" && harness !== "grok-build";
   const harnessModels = currentCatalog?.models ?? [];
   // A subscription can expire while the composer is open. Don't select
   // a billable API model on the user's behalf.
   const selectedModelObj = harnessModels.find((model) => model.id === selectedModelId)
-    ?? (harness === "opencode" || selectedModelId.startsWith("claude-code/") ? undefined : harnessModels[0]);
+    ?? (harness === "opencode" || harness === "grok-build" || selectedModelId.startsWith("claude-code/") ? undefined : harnessModels[0]);
 
   const filteredRepos = useMemo(() => {
     if (!repoSearch.trim()) return availableRepos;
@@ -266,12 +227,6 @@ export function T3TaskComposer({
         r.owner.toLowerCase().includes(q),
     );
   }, [availableRepos, repoSearch]);
-
-  const filteredBranches = useMemo(() => {
-    if (!branchSearch.trim()) return branches;
-    const q = branchSearch.toLowerCase().trim();
-    return branches.filter((b) => b.name.toLowerCase().includes(q));
-  }, [branches, branchSearch]);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -416,138 +371,42 @@ export function T3TaskComposer({
     <div className="flex flex-1 flex-col items-center justify-center-safe px-4 py-8 sm:py-16 selection:bg-blue-500/20 selection:text-blue-300">
       <div className="w-full max-w-[var(--workspace-content-width)]">
         <h1 className="text-3xl font-semibold tracking-[-0.04em] text-zinc-100 sm:text-4xl">New thread</h1>
-        <div className="relative mt-3 mb-4 flex max-w-full flex-wrap items-center gap-2">
-          <div className="flex min-w-0 max-w-full items-center" ref={repoDropdownRef}>
-            <button
-              type="button"
-              onClick={() => setIsRepoPickerOpen(!isRepoPickerOpen)}
-              aria-expanded={isRepoPickerOpen}
-              aria-label="Switch repository"
-              className="cw-button cw-button-secondary max-w-full"
-            >
-              <FolderGit2 size={15} className="shrink-0 text-accent" />
-              <span className="truncate">{selectedRepo.owner}/{selectedRepo.repo}</span>
-              <ChevronDown size={14} className="shrink-0 text-zinc-500" />
-            </button>
-            {/* Repo Selection Dropdown */}
-            {isRepoPickerOpen && (
-              <div className="cw-workspace-popover absolute left-0 top-full z-30 mt-2 w-72 max-w-[calc(100vw-3rem)] rounded-lg border border-line bg-panel p-2 text-left">
-                <div className="px-2 py-1 text-xs font-medium text-zinc-400">
-                  Connected repositories
-                </div>
-                <div className="max-h-56 overflow-y-auto space-y-1 py-1">
-                  {availableRepos.map((r) => {
-                    const isSelected =
-                      r.owner.toLowerCase() === selectedRepo.owner.toLowerCase() &&
-                      r.name.toLowerCase() === selectedRepo.repo.toLowerCase();
-
-                    return (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectRepo({
-                            owner: r.owner,
-                            repo: r.name,
-                            branch: r.defaultBranch || "main",
-                            installationId: r.installationId,
-                          });
-                          setSelectedBranch(r.defaultBranch || "main");
-                          setIsRepoPickerOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
-                          isSelected
-                            ? "bg-[#181924] text-zinc-100 font-medium border border-blue-500/30"
-                            : "text-zinc-400 hover:bg-[#13141c] hover:text-zinc-200"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 truncate">
-                          <FolderGit2 className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
-                          <span className="truncate">{r.fullName}</span>
-                        </div>
-                        {isSelected && <Check className="h-3.5 w-3.5 text-blue-400 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-                {onClearRepo && (
-                  <button type="button" onClick={() => { setIsRepoPickerOpen(false); onClearRepo(); }} className="cw-composer-trigger mt-1 w-full px-2 py-2 text-left text-xs text-zinc-400">Browse repositories</button>
-                )}
-              </div>
+        <div className="mt-3 mb-4 flex max-w-full flex-wrap items-center gap-2">
+          <WorkspaceSelect
+            label="Switch repository"
+            search="Search repositories"
+            value={`${selectedRepo.owner}/${selectedRepo.repo}`}
+            placeholder={`${selectedRepo.owner}/${selectedRepo.repo}`}
+            choices={availableRepos.map((repo) => ({
+              value: repo.fullName, label: repo.fullName, icon: <FolderGit2 size={15} aria-hidden="true" className="shrink-0 text-accent" />,
+            }))}
+            onChange={(name) => {
+              const repo = availableRepos.find((item) => item.fullName === name);
+              if (!repo) return;
+              const branch = repo.defaultBranch || "main";
+              onSelectRepo({ owner: repo.owner, repo: repo.name, branch, installationId: repo.installationId });
+              setSelectedBranch(branch);
+              setBranches([]);
+            }}
+            footer={onClearRepo && (
+              <button type="button" onClick={onClearRepo}
+                className="flex w-full cursor-pointer items-center justify-between border-t border-line px-3 py-2.5 text-accent hover:bg-elevated">
+                Browse repositories <ArrowRight size={14} aria-hidden="true" />
+              </button>
             )}
-          </div>
-          {/* Real Branch Selector Dropdown */}
-          <div className="min-w-0 max-w-full" ref={branchDropdownRef}>
-            <button
-              type="button"
-              onClick={() => setIsBranchPickerOpen(!isBranchPickerOpen)}
-              className="cw-composer-trigger flex min-h-9 max-w-full items-center gap-1.5 px-2 text-xs font-mono text-zinc-300"
-              title="Base branch"
-              aria-expanded={isBranchPickerOpen}
-            >
-              <GitBranch className="size-3.5 shrink-0 text-zinc-400" />
-              {isFetchingBranches ? (
-                <Loader2 className="h-3 w-3 animate-spin text-zinc-500" />
-              ) : (
-                <span className="max-w-32 truncate">{selectedBranch}</span>
-              )}
-              <ChevronDown className="h-3 w-3 text-zinc-500" />
-            </button>
-
-            {isBranchPickerOpen && (
-              <div className="cw-workspace-popover absolute top-full left-0 z-30 mt-2 w-60 max-w-[calc(100vw-3rem)] rounded-lg border border-line bg-panel p-2">
-                <div className="px-2 py-1 text-xs font-medium text-zinc-400 flex items-center justify-between">
-                  <span>Base branch</span>
-                  <span className="text-[9px] text-zinc-600 font-mono">
-                    {branches.length} branches
-                  </span>
-                </div>
-
-                <div className="relative my-1">
-                  <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-zinc-500" />
-                  <input
-                    type="text"
-                    value={branchSearch}
-                    onChange={(e) => setBranchSearch(e.target.value)}
-                    aria-label="Search branches"
-                    placeholder="Search branches"
-                    className="w-full rounded-md border border-[#242634] bg-[#101117] py-1 pl-6 pr-2 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-hidden"
-                  />
-                </div>
-
-                <div className="max-h-48 overflow-y-auto space-y-1 py-1">
-                  {filteredBranches.length === 0 && <p className="px-2 py-2 text-xs text-zinc-400">No matching branches.</p>}
-                  {filteredBranches.map((b) => (
-                    <button
-                      key={b.name}
-                      type="button"
-                      onClick={() => {
-                        setSelectedBranch(b.name);
-                        setIsBranchPickerOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between px-2 py-1.5 rounded-md text-xs font-mono transition-colors cursor-pointer ${
-                        b.name === selectedBranch
-                          ? "bg-[#181924] text-zinc-100 font-medium"
-                          : "text-zinc-400 hover:bg-[#13141c] hover:text-zinc-200"
-                      }`}
-                    >
-                      <span className="truncate">{b.name}</span>
-                      {b.name === selectedBranch && (
-                        <Check className="h-3 w-3 text-blue-400 shrink-0" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="mt-1.5 border-t border-[#1c1d25] pt-1.5 px-2 text-[10px] text-zinc-500">
-                  Pull request base{" "}
-                  <span className="text-blue-400 font-mono font-medium">
-                    {selectedBranch}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
+          />
+          <WorkspaceSelect
+            label="Base branch"
+            search="Search branches"
+            className="max-w-52 font-mono"
+            value={selectedBranch}
+            disabled={isFetchingBranches || !branches.length}
+            placeholder={isFetchingBranches ? "Loading…" : selectedBranch}
+            choices={branches.map(({ name }) => ({
+              value: name, label: name, icon: <GitBranch size={14} aria-hidden="true" className="shrink-0 text-zinc-400" />,
+            }))}
+            onChange={setSelectedBranch}
+          />
         </div>
 
         {/* Task composer */}
@@ -585,79 +444,50 @@ export function T3TaskComposer({
             </div>
           )}
           {supportsMcp && mcpUnavailable && <p role="status" className="mb-2 text-xs text-amber-300">Could not load MCP servers. This task will run without them.</p>}
-          <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center gap-1 border-t border-line pt-2.5 min-[375px]:grid-cols-[2.75rem_minmax(0,1fr)_6.25rem_2.75rem] sm:grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_auto] sm:gap-2">
-            <label className="cw-composer-trigger relative grid size-11 place-items-center sm:size-9" title={taskProviders[harness].name}>
-              <ProviderIcon provider={harness} />
-              <ChevronDown size={9} className="pointer-events-none absolute right-0.5 bottom-1 text-zinc-500" />
-              <select
-                aria-label="Provider"
-                value={harness}
-                onChange={(event) => {
-                  const provider = TaskProviderSchema.parse(event.target.value);
-                  setHarness(provider);
-                  setCatalog(null);
-                  setSelectedModelId(provider === resolveTaskProvider(defaultModel) ? resolveClaudeModel(defaultModel) : "");
-                  setReasoningEffort("medium");
-                }}
-                className="absolute inset-0 size-full cursor-pointer opacity-0"
-              >
-                {TaskProviderSchema.options.map((provider) => (
-                  <option key={provider} value={provider}>{taskProviders[provider].name}</option>
-                ))}
-              </select>
-            </label>
-
-            <label className="relative min-w-0">
-              <select
-                aria-label="Model"
-                title={selectedModelObj?.name}
-                disabled={harnessModels.length === 0}
-                value={selectedModelObj?.id ?? ""}
-                onChange={(event) => {
-                  const model = harnessModels.find((option) => option.id === event.target.value);
-                  if (!model) return;
-                  setSelectedModelId(model.id);
-                  if (model.defaultEffort) setReasoningEffort(model.defaultEffort);
-                }}
-                className="cw-composer-select"
-              >
-                {!selectedModelObj && (
-                  <option value="" disabled>
-                    {!currentCatalog ? "Loading models…" : harnessModels.length ? "Choose a model" : "No models"}
-                  </option>
-                )}
-                {harnessModels.map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {model.name}{model.badge ? ` (${model.badge})` : ""}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={13} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-zinc-500" />
-            </label>
-
-            <label className="relative col-start-2 row-start-2 min-w-0 min-[375px]:col-start-auto min-[375px]:row-start-auto">
-              <select
-                aria-label="Reasoning effort"
-                disabled={!selectedModelObj?.supportsReasoning}
-                value={selectedModelObj?.supportsReasoning ? reasoningEffort : ""}
-                onChange={(event) => {
-                  const effort = reasoningOptions.find((option) => option.value === event.target.value);
-                  if (effort) setReasoningEffort(effort.value);
-                }}
-                className="cw-composer-select"
-              >
-                <option value="" disabled>Effort</option>
-                {reasoningOptions.map(({ value, label }) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-              <ChevronDown size={13} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-zinc-500" />
-            </label>
-
+          <div className="cw-composer-actions">
+            <WorkspaceSelect
+              label="Provider"
+              className="cw-provider-picker"
+              choices={TaskProviderSchema.options.map((provider) => ({
+                value: provider, label: taskProviders[provider].name, icon: <ProviderIcon provider={provider} />,
+              }))}
+              value={harness}
+              onChange={(provider) => {
+                if (provider === harness) return;
+                setHarness(provider);
+                setCatalog(null);
+                setSelectedModelId(provider === resolveTaskProvider(defaultModel) ? resolveClaudeModel(defaultModel) : "");
+                setReasoningEffort("medium");
+              }}
+            />
+            <WorkspaceSelect
+              label="Model"
+              className="cw-model-picker"
+              value={selectedModelObj?.id ?? null}
+              disabled={!harnessModels.length}
+              placeholder={!currentCatalog ? "Loading models…" : harnessModels.length ? "Choose a model" : "No models"}
+              choices={harnessModels.map(({ id, name, badge }) => ({ value: id, label: name, badge }))}
+              search={harnessModels.length > 8 ? "Search models" : undefined}
+              onChange={(id) => {
+                const model = harnessModels.find((option) => option.id === id);
+                if (!model) return;
+                setSelectedModelId(model.id);
+                if (model.defaultEffort) setReasoningEffort(model.defaultEffort);
+              }}
+            />
+            {selectedModelObj?.supportsReasoning && (
+              <WorkspaceSelect
+                label="Reasoning effort"
+                className="cw-effort-picker"
+                value={reasoningEffort}
+                choices={reasoningOptions}
+                onChange={setReasoningEffort}
+              />
+            )}
             <button
               type="submit"
               disabled={(supportsMcp && !servers) || !selectedModelObj || !prompt.trim() || isSubmitting || isFetchingBranches}
-              className="cw-button cw-button-primary col-start-3 row-start-1 size-11 p-0 min-[375px]:col-start-auto min-[375px]:row-start-auto sm:ml-1 sm:size-9"
+              className="cw-button cw-button-primary size-11 p-0 sm:size-9"
               aria-label="Start task"
               title="Start task"
             >

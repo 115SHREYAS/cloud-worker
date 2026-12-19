@@ -69,6 +69,14 @@ export const OpenCodeModelSchema = z.string().regex(/^opencode(-go)?\/[a-zA-Z0-9
     model: id.slice(id.indexOf("/") + 1),
   }));
 
+// Keep automatic routers and credit-billed third-party models out of the
+// subscription catalog. https://docs.grok.com/build/agents-window/models-and-pricing
+export const GROK_BUILD_MODELS = ["grok-4.7", "grok-4.6", "grok-4.5", "composer-2.5"] as const;
+
+// Preserve the billing provider even when the SDK returns a third-party model.
+export const GrokBuildModelSchema = z.string().regex(/^grok-build\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/)
+  .transform((id) => id.slice("grok-build/".length));
+
 export const AVAILABLE_MODELS: ModelOption[] = [
   // OpenAI Codex models
   {
@@ -221,6 +229,7 @@ export const AVAILABLE_MODELS: ModelOption[] = [
 export function resolveTaskProvider(model: string): TaskProvider {
   const id = model.toLowerCase();
   if (id === ANTIGRAVITY_MODEL) return "antigravity";
+  if (id.startsWith("grok-build")) return "grok-build";
   if (id.startsWith("opencode")) return "opencode";
   return id.includes("claude") || id.includes("anthropic") ? "claude" : "codex";
 }
@@ -272,7 +281,11 @@ export const CreateTaskInputSchema = z.object({
   ),
   harness: TaskProviderSchema.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
-}).transform(({ harness, ...input }) => {
+}).refine(({ harness, model, reasoningEffort, mcpServers }) => {
+  if (harness !== "grok-build" && resolveTaskProvider(model) !== "grok-build") return true;
+  return (!harness || harness === "grok-build") && GrokBuildModelSchema.safeParse(model).success
+    && !reasoningEffort && !mcpServers?.length;
+}, "Select a Grok Build model without custom reasoning or MCP servers.").transform(({ harness, ...input }) => {
   if (harness !== "antigravity" && resolveTaskProvider(input.model) !== "antigravity") return input;
   return { ...input, model: ANTIGRAVITY_MODEL, reasoningEffort: undefined };
 });

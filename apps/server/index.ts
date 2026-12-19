@@ -51,6 +51,7 @@ async function bootstrap() {
     config.E2B_API_KEY,
     claudeProxy,
     openCode,
+    config.GROK_BUILD_E2B_TEMPLATE,
   );
   const queue = await createTaskQueue(worker, config.REDIS_URL);
 

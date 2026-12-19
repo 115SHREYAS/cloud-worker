@@ -56,6 +56,7 @@ export const EnvironmentSchema = z.object({
     "Claude proxy URL must use HTTPS",
   ).optional(),
   OPENCODE_E2B_TEMPLATE: z.string().trim().min(1).optional(),
+  GROK_BUILD_E2B_TEMPLATE: z.string().trim().min(1).optional(),
   OPENCODE_PROXY_URL: z.string().url().refine(
     (value) => URL.parse(value)?.protocol === "https:",
     "OpenCode proxy URL must use HTTPS",

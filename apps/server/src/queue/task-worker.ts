@@ -2,12 +2,13 @@ import { repositoryClient } from "../github/review.ts";
 import type { TaskRepository, TaskRecord } from "../db/repository.ts";
 import type { EventBus } from "../events/event-bus.ts";
 import type { StreamEvent, TaskStatus, TokenUsage, AgentToolName } from "@cloud-worker/shared";
-import { ClaudeApiKeySchema, ClaudeCodeModelSchema, OpenCodeGoKeySchema, OpenCodeModelSchema, resolveTaskProvider, resolveClaudeModel, type ConnectedProvider } from "@cloud-worker/shared";
+import { ClaudeApiKeySchema, ClaudeCodeModelSchema, GROK_BUILD_MODELS, GrokBuildModelSchema, OpenCodeGoKeySchema, OpenCodeModelSchema, resolveTaskProvider, resolveClaudeModel, type ConnectedProvider } from "@cloud-worker/shared";
+import { parseGrokBuildSession } from "../auth/grok-build.ts";
 import { claudeTerminals } from "../auth/claude-terminal.ts";
 import { openCodeAccess, type OpenCodeAccess } from "../auth/opencode-session.ts";
 import {
   SandboxManager, AgentSession, CLAUDE_SANDBOX_TEMPLATE, initWorkspace, installSkills, prepareOpenCode,
-  prepareAntigravity, signInToAntigravity,
+  prepareAntigravity, signInToAntigravity, prepareGrokBuild,
   type AgentAuthentication, type McpEndpoint,
 } from "@cloud-worker/sandbox";
 import { loadSkills } from "../skills.ts";
@@ -22,6 +23,7 @@ import { githubGitAuth, resumeContext, saveBranchReview } from "./branch-review.
 type TaskCredentials =
   | { provider: "codex"; authJson?: string; apiKey?: string }
   | { provider: "antigravity" }
+  | { provider: "grok-build"; apiKey: string }
   | { provider: "claude"; nativeLogin: true }
   | { provider: "opencode"; subscription: () => Promise<OpenCodeAccess> }
   | { provider: "claude" | "opencode"; apiKey: string };
@@ -346,6 +348,7 @@ export class TaskWorker {
     e2bApiKey?: string,
     private readonly claudeProxy?: ClaudeInferenceProxy,
     private readonly openCode?: { proxy: OpenCodeInferenceProxy; template: string },
+    private readonly grokBuildTemplate?: string,
   ) {
     this.maxTaskDurationMs = maxTaskDurationMs;
     this.e2bApiKey = e2bApiKey;
@@ -557,6 +560,10 @@ export class TaskWorker {
 
       // 2. Determine agent provider and credentials
       const provider = resolveTaskProvider(task.model);
+      const grokModel = provider === "grok-build" ? GrokBuildModelSchema.parse(task.model) : undefined;
+      if (grokModel && (!GROK_BUILD_MODELS.some(id => id === grokModel) || task.mcpServers?.length || task.reasoningEffort)) {
+        throw new Error("Choose a supported Grok Build subscription model without MCP servers or reasoning overrides.");
+      }
       const openCode = provider === "opencode" ? OpenCodeModelSchema.parse(task.model) : undefined;
       const native = ClaudeCodeModelSchema.safeParse(task.model).data;
       const credentials: TaskCredentials | null = provider === "antigravity"
@@ -570,6 +577,7 @@ export class TaskWorker {
           opencode: "Sign in to OpenCode Go or add an OpenCode Console API key in Settings → Provider.",
           codex: "Please connect your ChatGPT account or add an OpenAI API key in Settings.",
           antigravity: "Start a new task to sign in to Google.",
+          "grok-build": "Sign in to Grok Build in Settings to continue.",
         }[provider];
         await this.repo.updateTask(taskId, {
           status: "failed",
@@ -609,9 +617,11 @@ export class TaskWorker {
       } else {
         sandbox = await SandboxManager.create({
           apiKey: e2bApiKey,
-          template: goRuntime?.template ?? (provider === "claude" || provider === "opencode" ? CLAUDE_SANDBOX_TEMPLATE : undefined),
-          allowPublicTraffic: provider === "claude" || provider === "opencode" ? false : undefined,
-          timeoutMs: openCode ? this.maxSessionDurationMs : this.maxTaskDurationMs,
+          template: grokModel ? this.grokBuildTemplate :
+            goRuntime?.template ?? (provider === "claude" || provider === "opencode" ? CLAUDE_SANDBOX_TEMPLATE : undefined),
+          allowPublicTraffic: provider === "claude" || provider === "opencode" || grokModel ? false : undefined,
+          blockPrivateEgress: provider === "grok-build",
+          timeoutMs: openCode || grokModel ? this.maxSessionDurationMs : this.maxTaskDurationMs,
         });
       }
       const taskSandbox = sandbox;
@@ -648,6 +658,12 @@ export class TaskWorker {
         await signInToAntigravity(sandbox);
         controller.signal.throwIfAborted();
         await this.updateStatus(taskId, "cloning", "Cloning the GitHub repository");
+      }
+
+      if (grokModel) {
+        await this.updateStatus(taskId, "cloning", "Preparing Grok Build and verifying sandbox support");
+        await prepareGrokBuild(sandbox);
+        controller.signal.throwIfAborted();
       }
 
       // Clone target repository or initialize clean git workspace
@@ -708,9 +724,7 @@ export class TaskWorker {
       let retryingVerification = false;
       const pullRequestUrl = task.pullRequestUrl;
       let lastFinalMessage: string | undefined;
-      let totalInputTokens = task.tokenUsage?.inputTokens ?? 0;
-      let totalOutputTokens = task.tokenUsage?.outputTokens ?? 0;
-      let totalCostUsd = task.tokenUsage?.estimatedCostUsd ?? 0;
+      let cumulativeUsage = task.tokenUsage;
 
       while (!controller.signal.aborted) {
         // Enforce 55-minute session ceiling to guard against the 1-hour E2B microVM hard limit
@@ -766,7 +780,7 @@ export class TaskWorker {
           ...agentAuth,
           mcpServers,
           hasPersonalSkills: skillCount > 0,
-          model: native?.slice("claude-code/".length) ?? openCode?.model ?? (provider === "claude" ? resolveClaudeModel(task.model) : task.model),
+          model: grokModel ?? native?.slice("claude-code/".length) ?? openCode?.model ?? (provider === "claude" ? resolveClaudeModel(task.model) : task.model),
           reasoningEffort: task.reasoningEffort,
           workingBranch: task.workingBranch,
           baseBranch: task.repo.branch,
@@ -799,6 +813,15 @@ export class TaskWorker {
         }).run(agentPrompt, { isContinue, freshSandbox });
 
         const runTurn = async (mcpServers: McpEndpoint[]) => {
+          if (credentials.provider === "grok-build") {
+            // A queued turn must never inherit a disconnected or replaced account.
+            const current = await this.resolveCredentials("grok-build", task.userId);
+            if (current?.provider !== "grok-build" || current.apiKey !== credentials.apiKey) {
+              throw new Error("The Grok Build connection changed or expired. Reconnect and resume the task.");
+            }
+            controller.signal.throwIfAborted();
+            return runAgent(current, []);
+          }
           if (credentials.provider === "codex" || credentials.provider === "antigravity" || "nativeLogin" in credentials) {
             return runAgent(credentials, mcpServers);
           }
@@ -815,7 +838,7 @@ export class TaskWorker {
             openCode && { ...openCode, sessionId: taskId },
           );
         };
-        const result = provider === "antigravity"
+        const result = provider === "antigravity" || grokModel
           ? await runTurn([])
           : await withMcpTurn(
               taskSandbox, this.repo, task, remainingSessionMs, controller.signal,
@@ -850,18 +873,18 @@ export class TaskWorker {
           console.log(`[task-worker] Updated refreshed auth session for ${provider}`);
         }
 
-        // Accumulate token usage. In-VM SDK runs (Codex and Claude) report real counts per turn;
-        // CLI fallback runs keep the stdout-based estimate.
-        const turnUsage: TokenUsage = result.sdkUsage ?? estimateTokenUsage(result.stdout, result.stderr, currentPrompt);
-        totalInputTokens += turnUsage.inputTokens;
-        totalOutputTokens += turnUsage.outputTokens;
-        totalCostUsd = Math.round((totalCostUsd + (turnUsage.estimatedCostUsd ?? 0)) * 10000) / 10000;
-        const cumulativeUsage: TokenUsage = {
-          inputTokens: totalInputTokens,
-          outputTokens: totalOutputTokens,
-          totalTokens: totalInputTokens + totalOutputTokens,
-          estimatedCostUsd: totalCostUsd,
-        };
+        // Subscription usage comes from the SDK. CLI dollar estimates do not apply to Grok Build.
+        const turnUsage: TokenUsage | undefined = result.sdkUsage ??
+          (grokModel ? undefined : estimateTokenUsage(result.stdout, result.stderr, currentPrompt));
+        if (turnUsage) {
+          const inputTokens = (cumulativeUsage?.inputTokens ?? 0) + turnUsage.inputTokens;
+          const outputTokens = (cumulativeUsage?.outputTokens ?? 0) + turnUsage.outputTokens;
+          const cost = (cumulativeUsage?.estimatedCostUsd ?? 0) + (turnUsage.estimatedCostUsd ?? 0);
+          cumulativeUsage = {
+            inputTokens, outputTokens, totalTokens: inputTokens + outputTokens,
+            ...(!grokModel && { estimatedCostUsd: Math.round(cost * 10000) / 10000 }),
+          };
+        }
 
         if (controller.signal.aborted) {
           if (isTimedOut) {
@@ -973,12 +996,7 @@ export class TaskWorker {
         await this.repo.updateTask(taskId, {
           status: "completed",
           completedAt,
-          tokenUsage: {
-            inputTokens: totalInputTokens,
-            outputTokens: totalOutputTokens,
-            totalTokens: totalInputTokens + totalOutputTokens,
-            estimatedCostUsd: totalCostUsd,
-          },
+          tokenUsage: cumulativeUsage,
           warmExpiresAt: undefined,
         });
 
@@ -1000,12 +1018,7 @@ export class TaskWorker {
             lastFinalMessage ||
             `Task finished successfully across ${turn} turn${turn > 1 ? "s" : ""}`,
           pullRequestUrl,
-          tokenUsage: {
-            inputTokens: totalInputTokens,
-            outputTokens: totalOutputTokens,
-            totalTokens: totalInputTokens + totalOutputTokens,
-            estimatedCostUsd: totalCostUsd,
-          },
+          tokenUsage: cumulativeUsage,
           timestamp: Date.now(),
         });
       }
@@ -1127,6 +1140,10 @@ export class TaskWorker {
       return null;
     }
 
+    if (provider === "grok-build") {
+      const session = userRecord.authMode === "subscription" && parseGrokBuildSession(userRecord.authJson);
+      return session ? { provider, apiKey: session.apiKey } : null;
+    }
     if (provider === "opencode" && userRecord.authMode === "subscription") {
       await openCodeAccess(this.repo, userId);
       return { provider, subscription: () => openCodeAccess(this.repo, userId) };
@@ -1155,7 +1172,7 @@ export class TaskWorker {
 
     const provider = resolveTaskProvider(task.model);
     const githubUrl = `https://github.com/${owner}/${repo}.git`;
-    const gitAuth = provider === "antigravity" && githubToken ? githubGitAuth(githubUrl, githubToken) : undefined;
+    const gitAuth = (provider === "antigravity" || provider === "grok-build") && githubToken ? githubGitAuth(githubUrl, githubToken) : undefined;
     const cloneUrl = githubToken && !gitAuth
       ? `https://x-access-token:${githubToken}@github.com/${owner}/${repo}.git`
       : githubUrl;
@@ -1190,7 +1207,7 @@ export class TaskWorker {
       return;
     }
 
-    if (installationId || task.resumedAt || provider === "opencode" || provider === "antigravity") {
+    if (installationId || task.resumedAt || provider === "opencode" || provider === "antigravity" || provider === "grok-build") {
       throw new Error("Could not clone the connected GitHub repository.");
     }
 

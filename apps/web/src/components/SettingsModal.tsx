@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import type { GitHubRepository, ConnectedProvider, UserPublicProfile } from "@cloud-worker/shared";
+import { ConnectedProviderSchema, type GitHubRepository, type ConnectedProvider, type UserPublicProfile } from "@cloud-worker/shared";
 import {
+  disconnectGrokBuild,
   fetchAuthStatus,
   saveUserCredentials,
   saveAuthSession,
@@ -32,10 +33,12 @@ interface StatusInfo {
   authMode?: "subscription" | "api_key";
 }
 
-async function loadProviderStatuses(): Promise<Record<ConnectedProvider, StatusInfo>> {
-  const status = (provider: ConnectedProvider) => fetchAuthStatus(provider).catch(() => ({ configured: false }));
-  const [codex, claude, opencode] = await Promise.all([status("codex"), status("claude"), status("opencode")]);
-  return { codex, claude, opencode };
+async function loadProviderStatuses() {
+  const entries = await Promise.all(ConnectedProviderSchema.options.map(async (provider) => {
+    const status = await fetchAuthStatus(provider).catch(() => ({ configured: false }));
+    return [provider, status] as const;
+  }));
+  return Object.fromEntries(entries);
 }
 
 interface SettingsModalProps {
@@ -48,11 +51,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({ onClose, currentUser, initialTab, onRepositoriesChange, onSignOut }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
-  const [statuses, setStatuses] = useState<Record<ConnectedProvider, StatusInfo | null>>({
-    codex: null,
-    claude: null,
-    opencode: null,
-  });
+  const [statuses, setStatuses] = useState<Partial<Record<ConnectedProvider, StatusInfo>>>({});
   const [connectingProvider, setConnectingProvider] = useState<ConnectedProvider | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [manualCred, setManualCred] = useState("");
@@ -101,7 +100,22 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
     setErrorMsg(null);
   };
 
-  const handleSaveApiKey = async (prov: ConnectedProvider) => {
+  const handleDisconnectGrok = async () => {
+    setIsBusy(true);
+    setErrorMsg(null);
+    try {
+      await disconnectGrokBuild();
+      setSuccessMsg("Grok Build disconnected. Revoke the Cloud Worker key in Grok Build to invalidate it there too.");
+      closeConnectPanel();
+      await refreshStatus();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleSaveApiKey = async (prov: Exclude<ConnectedProvider, "grok-build">) => {
     const trimmed = apiKey.trim();
     if (!trimmed) return;
     setErrorMsg(null);
@@ -176,8 +190,6 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
   };
 
   const renderConnectPanel = (prov: ConnectedProvider) => {
-    const meta = providers[prov];
-
     return (
       <div id={`settings-provider-${prov}`} className="space-y-4 border-t border-line bg-background px-3 py-4 sm:px-4">
         {errorMsg && (
@@ -186,16 +198,18 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
           </p>
         )}
 
-        <div className="inline-flex max-w-full gap-1 rounded-lg border border-line bg-panel p-1" role="group" aria-label="Connection method">
-          {[false, true].map((key) => (
-            <button key={String(key)} type="button" aria-pressed={useKey === key} disabled={isBusy}
-              onClick={() => { setUseKey(key); setApiKey(""); setManualCred(""); setErrorMsg(null); }}
-              className="cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-foreground aria-pressed:bg-elevated aria-pressed:text-accent">
-              {key ? "API key" : "Subscription"}
-            </button>
-          ))}
-        </div>
-        {!useKey ? (
+        {prov !== "grok-build" && (
+          <div className="inline-flex max-w-full gap-1 rounded-lg border border-line bg-panel p-1" role="group" aria-label="Connection method">
+            {[false, true].map((key) => (
+              <button key={String(key)} type="button" aria-pressed={useKey === key} disabled={isBusy}
+                onClick={() => { setUseKey(key); setApiKey(""); setManualCred(""); setErrorMsg(null); }}
+                className="cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-foreground aria-pressed:bg-elevated aria-pressed:text-accent">
+                {key ? "API key" : "Subscription"}
+              </button>
+            ))}
+          </div>
+        )}
+        {!useKey || prov === "grok-build" ? (
           <SubscriptionLogin key={prov} provider={prov} disabled={isBusy} onConnected={(message) => {
             setSuccessMsg(message);
             closeConnectPanel();
@@ -204,14 +218,14 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
         ) : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <p className="leading-relaxed text-zinc-400">{meta.keyHint}</p>
+              <p className="leading-relaxed text-zinc-400">{providers[prov].keyHint}</p>
               <a
-                href={meta.keyUrl}
+                href={providers[prov].keyUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-accent hover:underline"
               >
-                <span>{meta.keyLink}</span>
+                <span>{providers[prov].keyLink}</span>
                 <ExternalLink aria-hidden="true" className="size-3" />
               </a>
             </div>
@@ -221,10 +235,10 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
             }}>
               <input
                 type="password"
-                aria-label={`${meta.name} API key`}
+                aria-label={`${providers[prov].name} API key`}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder={meta.keyPlaceholder}
+                placeholder={providers[prov].keyPlaceholder}
                 autoComplete="off"
                 className="min-w-0 flex-1 rounded-md border border-line bg-panel px-3 py-2 font-mono text-xs text-foreground placeholder:text-zinc-500"
               />
@@ -236,6 +250,14 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
                 {isBusy ? "Connecting..." : "Connect"}
               </button>
             </form>
+          </div>
+        )}
+
+        {prov === "grok-build" && statuses[prov]?.configured && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+            <p className="text-xs text-zinc-400">Disconnect to stop using this account for future turns.</p>
+            <button type="button" disabled={isBusy} className="cw-button cw-button-secondary text-xs text-rose-300"
+              onClick={handleDisconnectGrok}>Disconnect Grok Build</button>
           </div>
         )}
 
@@ -395,7 +417,7 @@ export function SettingsModal({ onClose, currentUser, initialTab, onRepositories
                   <div className="space-y-4">
                     {successMsg && <p role="status" className="rounded-lg border border-line bg-panel p-3 text-xs text-accent">{successMsg}</p>}
                     <ul aria-label="Model providers" className="cw-settings-list">
-                      {(["codex", "claude", "opencode"] satisfies ConnectedProvider[]).map(providerRow)}
+                      {ConnectedProviderSchema.options.map(providerRow)}
                       <li className="flex items-center gap-3 border-t border-line px-4 py-3">
                         <ProviderIcon provider="antigravity" size={18} />
                         <div>

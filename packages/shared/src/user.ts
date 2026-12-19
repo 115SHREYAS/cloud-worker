@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const ConnectedProviderSchema = z.enum(["codex", "claude", "opencode"]);
+export const ConnectedProviderSchema = z.enum(["codex", "claude", "opencode", "grok-build"]);
 export type ConnectedProvider = z.infer<typeof ConnectedProviderSchema>;
 
 export const AuthModeSchema = z.enum(["subscription", "api_key"]);
