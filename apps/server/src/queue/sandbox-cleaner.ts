@@ -1,6 +1,7 @@
 import { SandboxManager } from "@cloud-worker/sandbox";
 import type { TaskRepository } from "../db/repository";
 import type { EventBus } from "../events/event-bus";
+import type { TaskQueue } from "./task-queue";
 
 export interface SandboxScavengerOptions {
   repo: TaskRepository;
@@ -18,6 +19,7 @@ export class SandboxScavenger {
   private readonly maxTaskDurationMs: number;
   private readonly apiKey?: string;
   private running = false;
+  private idleUntil = 0;
 
   constructor(options: SandboxScavengerOptions) {
     this.repo = options.repo;
@@ -30,10 +32,24 @@ export class SandboxScavenger {
   public start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
+      if (Date.now() < this.idleUntil) return;
       this.reconcile().catch((err) => {
         console.error("[sandbox-scavenger] Error during orphan sandbox reconciliation:", err);
       });
     }, this.pollIntervalMs);
+  }
+
+  // New tasks and cold resumes are persisted before enqueue. Wake even if the
+  // queue rejects a job, so the pending row still gets a timeout check.
+  public watch(queue: TaskQueue): TaskQueue {
+    return {
+      enqueue: (id, resumedAt) => {
+        this.idleUntil = 0;
+        return queue.enqueue(id, resumedAt);
+      },
+      cancel: (id, resumedAt) => queue.cancel(id, resumedAt),
+      close: () => queue.close(),
+    };
   }
 
   public stop(): void {
@@ -51,7 +67,11 @@ export class SandboxScavenger {
     let terminatedSandboxes = 0;
 
     try {
+      // Hourly safety sweep for work from other instances. Set the deadline
+      // before awaiting the query so a concurrent enqueue can clear it.
+      this.idleUntil = Date.now() + 60 * 60_000;
       const activeTasks = await this.repo.listActiveTasks(100);
+      if (activeTasks.length) this.idleUntil = 0;
       const now = Date.now();
 
       for (const task of activeTasks) {
@@ -106,6 +126,9 @@ export class SandboxScavenger {
           timedOutTasks++;
         }
       }
+    } catch (error) {
+      this.idleUntil = 0;
+      throw error;
     } finally {
       this.running = false;
     }

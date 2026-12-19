@@ -923,6 +923,8 @@ export class MemoryTaskRepository implements TaskRepository {
   }
 }
 
+export class DatabaseQuotaError extends Error {}
+
 export async function createTaskRepository(connectionString?: string): Promise<TaskRepository> {
   const url = connectionString ?? process.env.DATABASE_URL;
   const isProduction = process.env.NODE_ENV === "production";
@@ -952,6 +954,9 @@ export async function createTaskRepository(connectionString?: string): Promise<T
     return repo;
   } catch (err) {
     if (isProduction) {
+      if (err instanceof Error && /account or project has exceeded the quota/i.test(err.message)) {
+        throw new DatabaseQuotaError("PostgreSQL provider quota exhausted. Check database usage and limits.");
+      }
       throw new Error(
         `[db] PostgreSQL initialization failed in production — refusing to fall back to in-memory ` +
           `storage (plaintext credentials): ${err instanceof Error ? err.message : String(err)}`,

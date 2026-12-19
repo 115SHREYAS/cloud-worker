@@ -146,6 +146,12 @@ Run `pnpm docker:down` to stop the services. Docker keeps the data in named volu
 
 </details>
 
+### Production database availability
+
+Production requires PostgreSQL. If the provider rejects startup because the account or project exceeded its quota, the server returns HTTP 503 for `/health` and API requests. It retries after 30 seconds and doubles the delay up to five minutes. Workers start only after the database and schema checks pass.
+
+Check usage for the project backing `DATABASE_URL` and restore its quota. Keep the existing database and `ENCRYPTION_KEY` to retain task history and provider connections. If the hosting platform cancelled the rollout, redeploy after access returns. Look for HTTP 200 on `/health`. On Render, configure [HTTP health checks](https://render.com/docs/health-checks) on that path so a listening socket alone does not signal readiness.
+
 ## Development
 
 Run these commands from the repository root.

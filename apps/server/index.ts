@@ -1,8 +1,9 @@
 import { loadConfig } from "./src/config/env.ts";
 import { createTaskRepository } from "./src/db/index.ts";
+import { connectForStartup } from "./src/db/startup.ts";
 import { createEventBus } from "./src/events/index.ts";
 import { TaskWorker, createTaskQueue, SandboxScavenger } from "./src/queue/index.ts";
-import { createServer } from "./src/server.ts";
+import { createServer, serveDatabaseUnavailable } from "./src/server.ts";
 import { GitHubTokenManager, syncGitHubInstallations } from "./src/github/index.ts";
 import { OpenCodeInferenceProxy } from "./src/auth/opencode-inference-proxy.ts";
 import { ClaudeInferenceProxy } from "./src/auth/claude-inference-proxy.ts";
@@ -14,8 +15,15 @@ async function bootstrap() {
   // 1. Load and validate environment configuration
   const config = loadConfig();
 
-  // 2. Initialize database layer (PostgreSQL or Memory fallback)
-  const repo = await createTaskRepository(config.DATABASE_URL);
+  // 2. Keep the API and workers gated on a usable database.
+  let standby: Bun.Server<undefined> | undefined;
+  const repo = await connectForStartup(
+    () => createTaskRepository(config.DATABASE_URL),
+    async (delayMs) => {
+      standby ??= serveDatabaseUnavailable(config.PORT);
+      await Bun.sleep(delayMs);
+    },
+  );
 
   // 3. Initialize real-time event bus (Redis Pub/Sub or Memory fallback)
   const bus = await createEventBus(config.REDIS_URL);
@@ -53,7 +61,7 @@ async function bootstrap() {
     openCode,
     config.GROK_BUILD_E2B_TEMPLATE,
   );
-  const queue = await createTaskQueue(worker, config.REDIS_URL);
+  const taskQueue = await createTaskQueue(worker, config.REDIS_URL);
 
   // 6. Initialize and start orphan sandbox scavenger
   const scavenger = new SandboxScavenger({
@@ -63,6 +71,7 @@ async function bootstrap() {
     apiKey: config.E2B_API_KEY,
   });
   scavenger.start();
+  const queue = scavenger.watch(taskQueue);
 
   // 7. Start HTTP and SSE server
   const server = createServer({
@@ -75,7 +84,7 @@ async function bootstrap() {
     claudeProxy,
     openCodeProxy: openCode?.proxy,
     taskPush,
-  });
+  }, standby);
 
   console.log(`Cloud Worker API listening at http://localhost:${server.port}`);
 

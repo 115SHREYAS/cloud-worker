@@ -130,7 +130,21 @@ function taskNotFound(corsHeaders: CorsHeaders): Response {
   );
 }
 
-export function createServer(options: ServerOptions) {
+export function serveDatabaseUnavailable(port: number) {
+  return Bun.serve({
+    port,
+    fetch(req) {
+      const headers = buildCorsHeaders(req.headers.get("origin"));
+      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+      return Response.json(
+        { status: "unavailable", error: "Database temporarily unavailable. Try again later." },
+        { status: 503, headers: { ...headers, "Retry-After": "60" } },
+      );
+    },
+  });
+}
+
+export function createServer(options: ServerOptions, standby?: Bun.Server<undefined>) {
   const { port = 3001, repo, eventBus, queue, worker, tokenManager } = options;
   const taskLimiter = options.taskLimiter ?? new RateLimiter({ windowMs: 60_000, maxRequests: 20 });
   const webhookLimiter = options.webhookLimiter ?? new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
@@ -196,9 +210,9 @@ export function createServer(options: ServerOptions) {
   const skillLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
   const pushLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 30 });
   const mcpLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 30 });
-  const server = Bun.serve({
+  const handler = {
     port,
-    async fetch(req: Request, server): Promise<Response> {
+    async fetch(req: Request, server: Bun.Server<undefined>): Promise<Response> {
       const url = new URL(req.url);
       const path = url.pathname;
       const method = req.method.toUpperCase();
@@ -1528,7 +1542,7 @@ export function createServer(options: ServerOptions) {
         );
       }
     },
-  });
+  };
 
-  return server;
+  return standby ? standby.reload(handler) : Bun.serve(handler);
 }

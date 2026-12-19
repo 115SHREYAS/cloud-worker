@@ -95,7 +95,7 @@ export function loadConfig(env = process.env): ServerEnvironment {
       console.warn("[config] WARNING: E2B_API_KEY is not set in production. Sandbox provisioning will fail.");
     }
     if (!config.DATABASE_URL) {
-      console.warn("[config] WARNING: DATABASE_URL is not set in production. Using ephemeral in-memory storage.");
+      throw new Error("DATABASE_URL is required in production.");
     }
 
     // Fail closed rather than silently running on the built-in development secrets:
