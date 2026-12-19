@@ -29,9 +29,10 @@ export function WorkspaceSelect<Value extends string>({
 }: WorkspaceSelectProps<Value>) {
   const selected = choices.find((choice) => choice.value === value);
   // Native modal dialogs make the rest of the document inert, including body portals.
-  const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
+  // Outside dialogs, undefined selects the body. Explicit null defers mounting the popup.
+  const [dialog, setDialog] = useState<HTMLDialogElement>();
   const attach = useCallback((element: HTMLElement | null) => {
-    if (element) setDialog(element.closest("dialog"));
+    if (element) setDialog(element.closest("dialog") ?? undefined);
   }, []);
   const trigger = {
     ref: attach,
