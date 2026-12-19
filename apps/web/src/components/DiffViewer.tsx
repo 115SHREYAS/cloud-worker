@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { parsePatch, type CodeLine, type FilePatch } from "../lib/patch";
 import { CopyText } from "./CopyText";
+import { WorkspaceSelect } from "./WorkspaceSelect";
 import styles from "./DiffViewer.module.css";
 
 interface DiffViewerProps {
@@ -176,19 +177,17 @@ export function DiffViewer({ diff, onMention }: DiffViewerProps) {
           {files.length > 1 && <button type="button" title="Toggle file list" aria-label="Toggle file list"
             onClick={() => setShowFiles(!showFiles)} aria-pressed={showFiles}
             className="cw-icon-button hidden border border-line aria-pressed:bg-elevated @4xl:grid"><PanelLeft size={16} /></button>}
-          <span className="relative inline-flex items-center gap-1 rounded text-sm font-semibold focus-within:outline-2 focus-within:outline-accent">
+          <span className={`text-sm font-semibold ${files.length <= 1 ? "" : showFiles ? "hidden @4xl:block" : "hidden"}`}>
             {files.length} {files.length === 1 ? "file" : "files"} changed
-            {files.length > 1 && (
-              <span className={showFiles ? "@4xl:hidden" : ""}>
-                <ChevronDown size={14} />
-                <select aria-label="Jump to file" value="" className="absolute inset-0 w-full cursor-pointer opacity-0"
-                  onChange={event => jump(Number(event.target.value))}>
-                  <option value="" disabled>Jump to file…</option>
-                  {files.map((file, index) => <option key={index} value={index}>{file.fileName} (+{file.additions} −{file.deletions})</option>)}
-                </select>
-              </span>
-            )}
           </span>
+          {files.length > 1 && (
+            <WorkspaceSelect label="Jump to file" value={null} placeholder={`${files.length} files changed`}
+              className={showFiles ? "@4xl:hidden" : ""} search="Search files"
+              choices={files.map((file, index) => ({
+                value: String(index), label: file.fileName, badge: `+${file.additions} −${file.deletions}`,
+              }))}
+              onChange={(index) => jump(Number(index))} />
+          )}
           <ChangeCount additions={files.reduce((n, f) => n + f.additions, 0)}
             deletions={files.reduce((n, f) => n + f.deletions, 0)} />
         </div>

@@ -49,6 +49,7 @@ export interface TaskRepository {
   saveLog(taskId: string, event: StreamEvent): Promise<void>;
   getLogs(taskId: string): Promise<StreamEvent[]>;
   saveAuthSession(provider: ConnectedProvider, authJson: string, userId?: string, authMode?: string): Promise<void>;
+  deleteAuthSession(provider: ConnectedProvider, userId: string): Promise<void>;
   getAuthSession(provider: ConnectedProvider, userId?: string): Promise<string | null>;
   getAuthSessionRecord(provider: ConnectedProvider, userId?: string): Promise<{ authJson: string; authMode: string; updatedAt: string } | null>;
   listAuthSessions(userId?: string): Promise<Array<{ provider: string; authMode: string; updatedAt: string }>>;
@@ -377,6 +378,10 @@ export class DrizzleTaskRepository implements TaskRepository {
           updatedAt: now,
         },
       });
+  }
+
+  async deleteAuthSession(provider: ConnectedProvider, userId: string): Promise<void> {
+    await this.db.delete(authSessions).where(eq(authSessions.id, `${userId}:${provider}`));
   }
 
   async getAuthSession(provider: ConnectedProvider, userId = "default"): Promise<string | null> {
@@ -767,6 +772,12 @@ export class MemoryTaskRepository implements TaskRepository {
     const id = `${userId}:${provider}`;
     this.sessions.set(id, authJson);
     this.sessionMeta.set(id, { authMode, updatedAt: new Date().toISOString() });
+  }
+
+  async deleteAuthSession(provider: ConnectedProvider, userId: string): Promise<void> {
+    const id = `${userId}:${provider}`;
+    this.sessions.delete(id);
+    this.sessionMeta.delete(id);
   }
 
   async getAuthSession(provider: ConnectedProvider, userId = "default"): Promise<string | null> {

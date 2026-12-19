@@ -13,6 +13,7 @@ export class SandboxManager {
   private constructor(
     public readonly sandbox: Sandbox,
     private destroyed: boolean = false,
+    public readonly privateEgressBlocked = false,
   ) {}
 
   public get sandboxId(): string {
@@ -35,8 +36,10 @@ export class SandboxManager {
       timeoutMs,
       envs,
       apiKey: config.apiKey,
-      network: config.allowPublicTraffic === undefined ? undefined : {
+      network: config.allowPublicTraffic === undefined && !config.blockPrivateEgress ? undefined : {
         allowPublicTraffic: config.allowPublicTraffic,
+        // Filter on the host. Dropping link-local packets inside the VM can break E2B's control connection.
+        denyOut: config.blockPrivateEgress ? ["169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"] : undefined,
       },
     };
 
@@ -44,7 +47,7 @@ export class SandboxManager {
       ? await Sandbox.create(template, opts)
       : await Sandbox.create(opts);
 
-    return new SandboxManager(sandbox);
+    return new SandboxManager(sandbox, false, config.blockPrivateEgress);
   }
 
   /**

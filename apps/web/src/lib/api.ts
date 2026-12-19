@@ -224,6 +224,11 @@ export async function fetchAuthStatus(
   return res.json();
 }
 
+export async function disconnectGrokBuild(): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/auth/session/grok-build`, { method: "DELETE" });
+  if (!res.ok) throw new Error("Could not disconnect Grok Build. Try again.");
+}
+
 export async function saveAuthSession(
   provider: "codex" | "claude",
   authJson: string,

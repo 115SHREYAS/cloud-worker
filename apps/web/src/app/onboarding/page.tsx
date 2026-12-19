@@ -88,7 +88,7 @@ function OnboardingWizard() {
   const [credentialError, setCredentialError] = useState<string | null>(null);
   const [showManualPaste, setShowManualPaste] = useState(false);
   // Finish onboarding and redirect to dashboard
-  const finishOnboarding = useCallback(async () => {
+  const finishOnboarding = useCallback(async (keepConnectedModel = false) => {
     if (typeof window !== "undefined") {
       try {
         localStorage.removeItem("cw_onboarding_step");
@@ -97,7 +97,7 @@ function OnboardingWizard() {
     try {
       await updateOnboarding({
         onboardingCompleted: true,
-        defaultModel: selectedProvider === "claude"
+        defaultModel: keepConnectedModel ? undefined : selectedProvider === "claude"
           ? authMode === "subscription" ? "claude-code/sonnet" : DEFAULT_CLAUDE_MODEL
           : selectedProvider,
         defaultAuthMode: selectedProvider === "antigravity" ? undefined : authMode,
@@ -179,7 +179,7 @@ function OnboardingWizard() {
           setCurrentUser(user);
           const provider = resolveTaskProvider(user.defaultModel);
           setSelectedProvider(provider);
-          setAuthMode(user.defaultAuthMode);
+          setAuthMode(provider === "grok-build" ? "subscription" : user.defaultAuthMode);
 
           setCurrentStep(initialStep);
           if (typeof window !== "undefined") {
@@ -252,7 +252,7 @@ function OnboardingWizard() {
     e.preventDefault();
     setCredentialError(null);
 
-    if (selectedProvider === "antigravity" || (authMode === "subscription" && selectedProvider !== "codex")) return;
+    if (selectedProvider === "antigravity" || selectedProvider === "grok-build" || (authMode === "subscription" && selectedProvider !== "codex")) return;
     if (!credentialValue.trim()) {
       setCredentialError(authMode === "api_key" ? "Enter your API key." : "Enter your session JSON.");
       return;
@@ -567,7 +567,7 @@ function OnboardingWizard() {
               )}
 
               {/* Provider Selection */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid gap-1 rounded-xl border border-line bg-panel p-1.5 sm:grid-cols-5" role="group" aria-label="Default provider">
                 {TaskProviderSchema.options.map((provider) => (
                   <button
                     key={provider}
@@ -575,14 +575,11 @@ function OnboardingWizard() {
                     aria-pressed={selectedProvider === provider}
                     onClick={() => selectProvider(provider)}
                     disabled={savingCredentials}
-                    className="p-4 rounded-xl border border-zinc-800 bg-zinc-950 text-left cursor-pointer hover:bg-zinc-900/50 aria-pressed:border-blue-500 aria-pressed:bg-zinc-900"
+                    className="relative flex cursor-pointer items-center gap-2 rounded-lg border border-transparent px-3 py-2.5 text-left text-sm font-medium text-zinc-300 hover:bg-elevated aria-pressed:border-accent/40 aria-pressed:bg-accent/10 aria-pressed:text-white sm:flex-col sm:justify-center sm:px-1 sm:py-4 sm:text-center sm:text-xs md:text-sm"
                   >
-                    <span className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                      <ProviderIcon provider={provider} size={20} />
-                      {taskProviders[provider].name}
-                      {selectedProvider === provider && <Check className="ml-auto size-4 text-blue-400" />}
-                    </span>
-                    <span className="mt-2 block text-xs text-zinc-400 leading-relaxed">{taskProviders[provider].tagline}</span>
+                    <ProviderIcon provider={provider} size={20} />
+                    {taskProviders[provider].name}
+                    {selectedProvider === provider && <Check aria-hidden="true" className="ml-auto size-3.5 text-accent sm:absolute sm:top-2 sm:right-2" />}
                   </button>
                 ))}
               </div>
@@ -592,15 +589,20 @@ function OnboardingWizard() {
                 <p className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 text-xs text-zinc-400">
                   Google Antigravity prompts you for a one-time code when a new task starts.
                 </p>
+              ) : selectedProvider === "grok-build" ? (
+                <div className="space-y-3 rounded-xl border border-line bg-panel p-5">
+                  <h2 className="text-sm font-medium text-foreground">Grok Build subscription</h2>
+                  <SubscriptionLogin provider={selectedProvider} onConnected={() => finishOnboarding(true)} />
+                </div>
               ) : (
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
+              <div className="rounded-xl border border-line bg-panel p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-xs font-semibold text-zinc-200">
-                      Authentication style
+                      Connection method
                     </h2>
                     <p className="text-xs text-zinc-400">
-                      Sign in with your subscription, or paste an API key.
+                      {taskProviders[selectedProvider].tagline}
                     </p>
                   </div>
 
@@ -614,7 +616,7 @@ function OnboardingWizard() {
                           : "text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
-                      Subscription session
+                      Subscription
                     </button>
                     <button
                       type="button"
@@ -632,7 +634,7 @@ function OnboardingWizard() {
 
                 {authMode === "subscription" ? (
                   <div className="space-y-4 pt-2">
-                    <SubscriptionLogin key={selectedProvider} provider={selectedProvider} onConnected={finishOnboarding} />
+                    <SubscriptionLogin key={selectedProvider} provider={selectedProvider} onConnected={() => finishOnboarding()} />
                     {selectedProvider === "codex" && (
                     <div className="pt-2 border-t border-zinc-800/60">
                       <button
@@ -731,12 +733,12 @@ function OnboardingWizard() {
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={finishOnboarding}
+                    onClick={() => finishOnboarding()}
                     className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
                   >
                     {selectedProvider === "antigravity" ? "Open workspace" : "Configure credentials later"}
                   </button>
-                  {selectedProvider !== "antigravity" && (authMode === "api_key" || (selectedProvider === "codex" && showManualPaste)) && (
+                  {selectedProvider !== "antigravity" && selectedProvider !== "grok-build" && (authMode === "api_key" || (selectedProvider === "codex" && showManualPaste)) && (
                   <button
                     type="submit"
                     disabled={savingCredentials || !credentialValue.trim()}

@@ -13,6 +13,7 @@ import {
   SaveCredentialsInputSchema,
   resolveTaskProvider,
   OpenCodeModelSchema,
+  GrokBuildModelSchema,
   ProviderAuthFlowSchema,
   TerminalInputSchema,
   ClaudeCodeModelSchema,
@@ -26,6 +27,18 @@ import {
 } from "./index";
 
 describe("Domain contracts (@cloud-worker/shared)", () => {
+  it("keeps Grok Build on its signed-in account and validates its catalog route", () => {
+    const input = { harness: "grok-build", repo: { owner: "x", repo: "y" }, prompt: "hello", model: "grok-build/composer-2.5" };
+    expect(GrokBuildModelSchema.parse(CreateTaskInputSchema.parse(input).model)).toBe("composer-2.5");
+    expect(resolveTaskProvider("grok-build/claude-sonnet")).toBe("grok-build");
+    expect(resolveTaskProvider("grok-build")).toBe("grok-build");
+    for (const override of [{ harness: "claude" }, { model: "codex" }, { model: "grok-build" },
+      { model: "grok-build/../x" }, { reasoningEffort: "high" }]) {
+      expect(CreateTaskInputSchema.safeParse({ ...input, ...override }).success).toBe(false);
+    }
+    expect(SaveCredentialsInputSchema.safeParse({ provider: "grok-build", authMode: "api_key", credential: "x" }).success).toBe(false);
+  });
+
   it("binds review actions to a revision and commit, never a client-selected branch", () => {
     const ref = { revision: crypto.randomUUID(), head: "a".repeat(40) };
     const publish = { ...ref, title: "Update UI", body: "", draft: true, finishSession: false };
@@ -322,6 +335,8 @@ describe("Domain contracts (@cloud-worker/shared)", () => {
     expect(messageEvent.type).toBe("agent_message");
     if (messageEvent.type === "agent_message") {
       expect(messageEvent.message).toContain("Fixed the failing test");
+      expect(messageEvent.append).toBeUndefined();
+      expect(StreamEventSchema.parse({ ...messageEvent, append: true })).toMatchObject({ append: true });
     }
 
     // 2. usage event with real token counts from the harness

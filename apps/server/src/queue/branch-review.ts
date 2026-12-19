@@ -35,7 +35,7 @@ export async function saveBranchReview(
   task: TaskRecord,
   turn: number,
   prompt: string,
-  tokenUsage: TokenUsage,
+  tokenUsage: TokenUsage | undefined,
   getToken: () => Promise<string>,
 ) {
   const baseBranch = task.repo.branch;
@@ -94,10 +94,11 @@ export async function saveBranchReview(
     const token = await getToken();
     const remote = "https://github.com/" + task.repo.owner + "/" + task.repo.repo + ".git";
     const ref = "refs/heads/" + workingBranch;
-    const antigravity = resolveTaskProvider(task.model) === "antigravity";
+    const provider = resolveTaskProvider(task.model);
+    const scopedAuth = provider === "antigravity" || provider === "grok-build";
     const push = await sandbox.exec(
-      (antigravity ? 'git push --no-verify "' : 'git push "') + remote + '" "' + head + ':' + ref + '" && git ls-remote --exit-code "' + remote + '" "' + ref + '"',
-      { cwd: "/workspace", timeoutMs: 60_000, env: antigravity ? githubGitAuth(remote, token) : {
+      (scopedAuth ? 'git push --no-verify "' : 'git push "') + remote + '" "' + head + ':' + ref + '" && git ls-remote --exit-code "' + remote + '" "' + ref + '"',
+      { cwd: "/workspace", timeoutMs: 60_000, env: scopedAuth ? githubGitAuth(remote, token) : {
         GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
         GIT_CONFIG_VALUE_0: "Authorization: Basic " + Buffer.from("x-access-token:" + token).toString("base64"),
       } },

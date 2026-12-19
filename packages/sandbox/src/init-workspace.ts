@@ -53,7 +53,7 @@ export async function initWorkspace(
   await sandbox.exec("git config --global init.defaultBranch main");
 
   // 3. Configure network isolation firewall
-  const firewallConfigured = await setupEgressFirewall(sandbox);
+  const firewallConfigured = sandbox.privateEgressBlocked || await setupEgressFirewall(sandbox);
 
   // 4. Probe available development toolchains
   const [gitRes, nodeRes, npmRes, pythonRes] = await Promise.all([

@@ -1,4 +1,18 @@
-import type { ConnectedProvider } from "@cloud-worker/shared";
+import type { ConnectedProvider, SaveCredentialsInput } from "@cloud-worker/shared";
+
+interface ProviderDetails {
+  name: string;
+  signIn: string;
+  instructions: string;
+  tagline: string;
+}
+
+interface ApiKeyDetails {
+  keyPlaceholder: string;
+  keyUrl: string;
+  keyLink: string;
+  keyHint: string;
+}
 
 export const providers = {
   codex: {
@@ -31,16 +45,13 @@ export const providers = {
     keyLink: "Get an OpenCode API key",
     keyHint: "Under Account → Personal API keys, create a key for your workspace and paste it here. Free models require the OpenCode app.",
   },
-} satisfies Record<ConnectedProvider, {
-  name: string;
-  signIn: string;
-  instructions: string;
-  tagline: string;
-  keyPlaceholder: string;
-  keyUrl: string;
-  keyLink: string;
-  keyHint: string;
-}>;
+  "grok-build": {
+    name: "Grok Build",
+    signIn: "Sign in with Grok Build",
+    instructions: "Approve the connection in your browser. Grok Build creates a key for Cloud Worker. Tasks use your subscription allowance. Your plan’s usage limits and overage rates apply.",
+    tagline: "Use your Grok Build subscription.",
+  },
+} satisfies Record<ConnectedProvider, ProviderDetails> & Record<SaveCredentialsInput["provider"], ApiKeyDetails>;
 
 export const taskProviders = {
   ...providers,
