@@ -72,10 +72,9 @@ export class AgentSession {
 
     if (provider === "antigravity") return this.runAntigravity(prompt, { isContinue });
     if (this.config.provider === "grok-build") {
-      const startCommit = await this.getCurrentCommit(cwd);
       const result = await runGrokBuild(this.sandbox, this.config, prompt, isContinue);
-      const diff = result.exitCode === 0 && !this.config.signal?.aborted ? await this.captureFullDiff(cwd, startCommit) : "";
-      return { ...result, diff, durationMs: Date.now() - startTime };
+      // The worker captures the cumulative diff when it saves the branch review.
+      return { ...result, diff: "", durationMs: Date.now() - startTime };
     }
     if (this.config.provider === "opencode") {
       return this.runOpenCode(prompt, isContinue, this.config.openCodeProxy.token);

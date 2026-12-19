@@ -152,6 +152,11 @@ function useProcessedStreamItems({
           turn: activeTurn,
         });
       } else if (event.type === "agent_message") {
+        const previous = turnGroup.items.at(-1);
+        if (event.append && previous?.type === "message") {
+          previous.content = (previous.content ?? "") + event.message;
+          continue;
+        }
         turnGroup.items.push({
           id: `evt-msg-${i}`,
           type: "message",
@@ -230,10 +235,11 @@ function useProcessedStreamItems({
           });
         }
       } else if (event.type === "done") {
+        const reply = turnGroup.items.findLast(item => item.type === "message");
         turnGroup.items.push({
           id: `evt-done-${i}`,
           type: "completed",
-          content: event.summary,
+          content: event.summary === reply?.content ? undefined : event.summary,
           timestamp: event.timestamp,
           turn: activeTurn,
         });

@@ -79,6 +79,28 @@ function describeFailure(error) {
   return "Grok Build did not finish the turn. Check your connection and try again.";
 }
 
+// Coalesce small SDK text deltas without waiting for a tool or the end of a run.
+let transcript = "";
+let buffer = "";
+let append = false;
+let timer;
+function flushText(endBlock = true) {
+  clearTimeout(timer);
+  timer = undefined;
+  // Avoid splitting a reflected key across two separately redacted events.
+  if (!endBlock) {
+    for (let n = 1; n < apiKey.length && n <= buffer.length; n++) {
+      if (buffer.endsWith(apiKey.slice(0, n))) return;
+    }
+  }
+  if (buffer) {
+    emit({ type: "agent_message", message: buffer, append });
+    buffer = "";
+    append = true;
+  }
+  if (endBlock) append = false;
+}
+
 let agent;
 try {
   agent = await openAgent();
@@ -86,9 +108,20 @@ try {
   const run = await agent.send(`Read AGENTS.md if present. Leave commits, pushes and PRs to Cloud Worker.\n\n${prompt}`,
     { signal: controller.signal, model: { id: model } });
   for await (const event of run.stream()) {
-    if (event.type === "tool_call") emitTool(event);
-    if (event.type === "thinking" && text(event.text)) emit({ type: "thought", thought: text(event.text) });
+    if (event.type === "assistant") {
+      for (const block of event.message.content) {
+        if (block.type !== "text" || !block.text) continue;
+        buffer += block.text;
+        transcript = (transcript + block.text).slice(-65_536);
+        timer ??= setTimeout(() => flushText(false), 200);
+      }
+    } else if (event.type === "tool_call" || event.type === "thinking") {
+      flushText();
+      if (event.type === "tool_call") emitTool(event);
+      else if (text(event.text)) emit({ type: "thought", thought: text(event.text) });
+    }
   }
+  flushText();
   const { status, result, error, usage } = await run.wait();
   if (usage) {
     // SDK input excludes both cache reads and writes. Cloud Worker includes both.
@@ -97,8 +130,10 @@ try {
       cachedInputTokens: cacheReadTokens, outputTokens, totalTokens });
   }
   if (status !== "finished") throw error;
-  if (result?.trim()) emit({ type: "agent_message", message: result.trim().slice(-65_536) });
+  const final = result?.trim().slice(-65_536);
+  if (final && !transcript.trimEnd().endsWith(final)) emit({ type: "agent_message", message: final });
 } catch (error) {
+  flushText();
   emit({ type: "error", message: describeFailure(error) });
   process.exitCode = 1;
 } finally {

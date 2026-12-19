@@ -129,6 +129,7 @@ export const AgentMessageEventSchema = z.object({
   type: z.literal("agent_message"),
   taskId: z.string(),
   message: z.string(),
+  append: z.boolean().optional(),
   timestamp: z.number(),
 });
 

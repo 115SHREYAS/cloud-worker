@@ -46,7 +46,7 @@ import {
 } from "./security/session.ts";
 import { randomBytes } from "crypto";
 import { providerAuthRelay } from "./auth/provider-auth-relay.ts";
-import { grokBuildModels, parseGrokBuildSession, type GrokBuildClient } from "./auth/grok-build.ts";
+import { grokBuildModels, parseGrokBuildSession, serializeGrokWrite, type GrokBuildClient } from "./auth/grok-build.ts";
 import { claudeTerminals } from "./auth/claude-terminal.ts";
 import { openCodeAccess, parseOpenCodeSession } from "./auth/opencode-session.ts";
 import { CLAUDE_PROXY_PATH, type ClaudeInferenceProxy } from "./auth/claude-inference-proxy.ts";
@@ -1147,7 +1147,7 @@ export function createServer(options: ServerOptions) {
         if (path === "/api/auth/session/grok-build" && method === "DELETE") {
           if (!session) return unauthorized(CORS_HEADERS);
           providerAuthRelay.cancelForUser(session.sub, "grok-build");
-          await repo.deleteAuthSession("grok-build", session.sub);
+          await serializeGrokWrite(session.sub, () => repo.deleteAuthSession("grok-build", session.sub));
           return Response.json({ ok: true }, { headers: CORS_HEADERS });
         }
 

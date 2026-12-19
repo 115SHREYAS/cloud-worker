@@ -59,6 +59,20 @@ export async function grokBuildModels(
   }
 }
 
+// A disconnect must finish after any credential write already in flight.
+// Keep the interactive login and network requests outside this queue.
+const writes = new Map<string, Promise<void>>();
+export async function serializeGrokWrite(userId: string, write: () => Promise<void>) {
+  const prior = writes.get(userId) ?? Promise.resolve();
+  const current = prior.then(write, write);
+  writes.set(userId, current);
+  try {
+    await current;
+  } finally {
+    if (writes.get(userId) === current) writes.delete(userId);
+  }
+}
+
 export async function signInGrokBuild(
   repo: TaskRepository, flow: ProviderAuthFlow, signal: AbortSignal, client: GrokBuildClient = sdk,
 ) {
@@ -87,15 +101,18 @@ export async function signInGrokBuild(
     flow.error = "No supported subscription models are available for this Grok Build account.";
     return;
   }
-  if (Date.now() >= flow.expiresAt || Date.now() >= auth.apiKeyExpiresAtMs) {
-    flow.phase = "failed";
-    flow.error = "Grok Build sign-in expired. Try again.";
-    return;
-  }
-  await repo.saveAuthSession("grok-build", JSON.stringify(auth), flow.userId, "subscription");
-  signal.throwIfAborted();
-  await repo.updateUser(flow.userId, { defaultModel: first.id, defaultAuthMode: "subscription" });
-  signal.throwIfAborted();
-  flow.phase = "succeeded";
-  flow.message = "Grok Build connected.";
+  await serializeGrokWrite(flow.userId, async () => {
+    signal.throwIfAborted();
+    if (Date.now() >= flow.expiresAt || Date.now() >= auth.apiKeyExpiresAtMs) {
+      flow.phase = "failed";
+      flow.error = "Grok Build sign-in expired. Try again.";
+      return;
+    }
+    await repo.saveAuthSession("grok-build", JSON.stringify(auth), flow.userId, "subscription");
+    signal.throwIfAborted();
+    await repo.updateUser(flow.userId, { defaultModel: first.id, defaultAuthMode: "subscription" });
+    signal.throwIfAborted();
+    flow.phase = "succeeded";
+    flow.message = "Grok Build connected.";
+  });
 }

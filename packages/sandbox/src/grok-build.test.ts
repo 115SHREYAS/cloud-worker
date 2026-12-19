@@ -33,13 +33,18 @@ test("Grok SDK runner streams events, restores exact sessions and never retries 
           async send(prompt, { signal }) {
             log("send");
             assert(signal instanceof AbortSignal);
-            if (prompt.endsWith("fail")) throw new Error(options.apiKey);
             return {
               async *stream() {
                 yield { type: "thinking", text: "Testing" };
+                const assistant = text => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
+                yield assistant("Checking ");
+                if (prompt.endsWith("fail")) await new Promise(resolve => setTimeout(resolve, 300));
+                yield assistant("tests.");
+                if (prompt.endsWith("fail")) throw new Error(options.apiKey);
                 const event = { type: "tool_call", call_id: "1", name: "shell" };
                 yield { ...event, status: "running", args: { command: "bun test" } };
                 yield { ...event, status: "completed", result: { status: "success", value: { exitCode: 0, stdout: "passed" } } };
+                yield assistant("Done " + options.apiKey);
               },
               async wait() {
                 return { status: "finished", result: "Done " + options.apiKey,
@@ -68,15 +73,20 @@ test("Grok SDK runner streams events, restores exact sessions and never retries 
       return result.stdout.trim().split("\n").map((line) => JSON.parse(line.slice(4)));
     }
     const events = run(false);
-    expect(events.map((event) => event.type)).toEqual(["thought", "tool_call", "tool_result", "usage", "agent_message"]);
-    expect(events[2]).toMatchObject({ tool: "bash", output: "passed", exitCode: 0, isError: false });
-    expect(events[3]).toMatchObject({ inputTokens: 6, cachedInputTokens: 2, outputTokens: 4, totalTokens: 10 });
-    expect(run(true).at(-1).message).toBe("Done [redacted]");
+    expect(events.map((event) => event.type)).toEqual(["thought", "agent_message", "tool_call", "tool_result", "agent_message", "usage"]);
+    expect(events[1].message).toBe("Checking tests.");
+    expect(events[3]).toMatchObject({ tool: "bash", output: "passed", exitCode: 0, isError: false });
+    expect(events[5]).toMatchObject({ inputTokens: 6, cachedInputTokens: 2, outputTokens: 4, totalTokens: 10 });
+    expect(run(true).at(-2).message).toBe("Done [redacted]");
     await writeFile(join(home, "agent-id"), "stale");
     expect(run(true)[0].message).toContain("could not restore");
     await writeFile(join(home, "agent-id"), "bc-hosted");
     expect(run(true)[0].message).toContain("could not restore");
-    expect(run(true, "fail")[0].type).toBe("error");
+    expect(run(true, "fail").slice(-3)).toMatchObject([
+      { type: "agent_message", message: "Checking ", append: false },
+      { type: "agent_message", message: "tests.", append: true },
+      { type: "error" },
+    ]);
     expect((await readFile(join(home, "calls"), "utf8")).trim().split("\n")).toEqual([
       "create", "send", "resume agent-123", "send", "resume stale", "create", "send", "create", "send", "resume agent-123", "send",
     ]);
@@ -115,7 +125,7 @@ test("Grok credentials travel over stdin only and only allowed events reach the 
         async sendStdin(data: string) { expect(JSON.parse(data).apiKey).toBe(secret); },
         async wait() {
           await options.onStdout('log\nCWG {"type":"done"}\nCWG {"type":"agent_message","mess');
-          await options.onStdout('age":"Done"}\n');
+          await options.onStdout('age":"Do"}\nCWG {"type":"agent_message","append":true,"message":"ne"}\n');
           return { exitCode: 0 };
         },
       };
@@ -125,6 +135,6 @@ test("Grok credentials travel over stdin only and only allowed events reach the 
     provider: "grok-build", apiKey: secret, model, taskId: "task", onEvent: (value) => { events.push(...value); },
   }, "run tests", false);
   expect(result.stdout).toBe("Done");
-  expect(events).toHaveLength(1);
-  expect(events[0]).toMatchObject({ type: "agent_message", message: "Done", taskId: "task" });
+  expect(events).toHaveLength(2);
+  expect(events[1]).toMatchObject({ type: "agent_message", append: true, message: "ne", taskId: "task" });
 });

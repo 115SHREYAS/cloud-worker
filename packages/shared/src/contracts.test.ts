@@ -335,6 +335,8 @@ describe("Domain contracts (@cloud-worker/shared)", () => {
     expect(messageEvent.type).toBe("agent_message");
     if (messageEvent.type === "agent_message") {
       expect(messageEvent.message).toContain("Fixed the failing test");
+      expect(messageEvent.append).toBeUndefined();
+      expect(StreamEventSchema.parse({ ...messageEvent, append: true })).toMatchObject({ append: true });
     }
 
     // 2. usage event with real token counts from the harness

@@ -44,7 +44,9 @@ export async function runGrokBuild(sandbox: SandboxManager, config: GrokConfig, 
         failure = event.message;
         continue;
       }
-      if (event.type === "agent_message") finalMessage = event.message;
+      if (event.type === "agent_message") {
+        finalMessage = event.append ? ((finalMessage ?? "") + event.message).slice(-65_536) : event.message;
+      }
       else if (event.type === "usage") {
         const { inputTokens, cachedInputTokens, outputTokens, totalTokens } = event;
         sdkUsage = { inputTokens, cachedInputTokens, outputTokens, totalTokens };

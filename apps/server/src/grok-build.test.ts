@@ -11,11 +11,13 @@ test("only the signed-in owner can list, dispatch and disconnect Grok Build", as
   const grant = { apiKey: "sdk-private-credential", apiKeyExpiresAtMs: Date.now() + 60000 };
   const jobs: string[] = [];
   let offline = false;
+  const cancelled = Promise.withResolvers<void>();
   const server = createServer({
     port: 0, repo, eventBus: new MemoryEventBus(),
     queue: { enqueue: async id => { jobs.push(id); }, cancel: async () => false, close: async () => {} },
     grokBuildClient: {
       auth: { login: async opts => {
+        opts.signal?.addEventListener("abort", () => cancelled.resolve(), { once: true });
         opts.onLoginUrl?.("https://cursor.com/loginDeepControl?fixture=1");
         return grant;
       } },
@@ -58,7 +60,21 @@ test("only the signed-in owner can list, dispatch and disconnect Grok Build", as
     expect(await repo.getTask(jobs[0]!)).toMatchObject({ userId: user.id, model: task.model });
     await call(session, undefined, "other", "DELETE");
     expect((await call(session)).json.configured).toBe(true);
-    await call(session, undefined, user.id, "DELETE");
+    // Hold a reconnect in the database while the owner disconnects.
+    const save = repo.saveAuthSession.bind(repo);
+    const writing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    repo.saveAuthSession = async (...args) => {
+      writing.resolve();
+      await release.promise;
+      await save(...args);
+    };
+    await call("auth/provider/start-login", { provider });
+    await writing.promise;
+    const disconnect = call(session, undefined, user.id, "DELETE");
+    await cancelled.promise;
+    release.resolve();
+    expect((await disconnect).status).toBe(200);
     expect((await call(session)).json.configured).toBe(false);
     expect(await repo.getAuthSession(provider, user.id)).toBeNull();
     expect((await call("tasks", task)).status).toBe(409);
