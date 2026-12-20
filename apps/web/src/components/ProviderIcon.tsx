@@ -1,5 +1,4 @@
 import Image from "next/image";
-import { Sparkles } from "lucide-react";
 import type { ModelOption } from "@cloud-worker/shared";
 
 const providerIcons = {
@@ -8,8 +7,10 @@ const providerIcons = {
   // https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code
   claude: "/providers/claude-code.png",
   opencode: "/providers/opencode.svg",
+  // https://antigravity.google/press/
+  antigravity: "/providers/antigravity.svg",
   "grok-build": "/providers/grok-build.svg",
-} satisfies Record<Exclude<ModelOption["provider"], "antigravity">, string>;
+} satisfies Record<ModelOption["provider"], string>;
 
 export function ProviderIcon({
   provider,
@@ -18,7 +19,6 @@ export function ProviderIcon({
   provider: ModelOption["provider"];
   size?: number;
 }) {
-  if (provider === "antigravity") return <Sparkles size={size} aria-hidden="true" className="shrink-0" />;
   return (
     <Image
       src={providerIcons[provider]}
