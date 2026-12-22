@@ -3,6 +3,7 @@ import type {
   CodexSdkUsageSummary,
   ClaudeSdkUsageSummary,
   FileEntry,
+  ReasoningEffort,
   TaskProvider,
   StreamEvent,
 } from "@cloud-worker/shared";
@@ -73,7 +74,7 @@ export type AgentSessionConfig = AgentAuthentication & {
   mcpServers?: import("./mcp").McpEndpoint[];
   hasPersonalSkills?: boolean;
   model?: string;
-  reasoningEffort?: "none" | "low" | "medium" | "high";
+  reasoningEffort?: ReasoningEffort;
   githubToken?: string;
   workingBranch?: string;
   baseBranch?: string;

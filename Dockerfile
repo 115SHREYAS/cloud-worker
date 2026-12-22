@@ -16,8 +16,8 @@ WORKDIR /app
 # bun is the server runtime (node stays for corepack/pnpm and the agent CLIs)
 RUN npm install -g bun
 
-# The Codex device login flow spawns this on the server.
-RUN npm install -g @openai/codex
+# Match the sandbox SDK for device login and account model discovery.
+RUN npm install -g @openai/codex@0.179.0
 
 COPY . .
 

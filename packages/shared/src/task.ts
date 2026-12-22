@@ -38,7 +38,7 @@ export const RepoRefSchema = z.object({
 
 export type RepoRef = z.infer<typeof RepoRefSchema>;
 
-export const ReasoningEffortSchema = z.enum(["none", "low", "medium", "high"]);
+export const ReasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
 export interface ModelOption {
@@ -48,6 +48,7 @@ export interface ModelOption {
   description: string;
   supportsReasoning: boolean;
   defaultEffort?: ReasoningEffort;
+  supportedEfforts?: ReasoningEffort[];
   badge?: string;
   requiresApiKey?: boolean;
 }

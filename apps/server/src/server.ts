@@ -45,6 +45,7 @@ import {
   type SessionPayload,
 } from "./security/session.ts";
 import { randomBytes } from "crypto";
+import { createCodexCatalog } from "./auth/codex-models.ts";
 import { providerAuthRelay } from "./auth/provider-auth-relay.ts";
 import { grokBuildModels, parseGrokBuildSession, serializeGrokWrite, type GrokBuildClient } from "./auth/grok-build.ts";
 import { claudeTerminals } from "./auth/claude-terminal.ts";
@@ -65,6 +66,7 @@ export interface ServerOptions {
   claudeProxy?: ClaudeInferenceProxy;
   openCodeProxy?: OpenCodeInferenceProxy;
   fetchProviderModels?: FetchProviderModels;
+  refreshCodexCatalog?: (home: string) => Promise<void>;
   grokBuildClient?: GrokBuildClient;
   tokenManager?: GitHubTokenManager;
   taskLimiter?: RateLimiter;
@@ -146,6 +148,7 @@ export function serveDatabaseUnavailable(port: number) {
 
 export function createServer(options: ServerOptions, standby?: Bun.Server<undefined>) {
   const { port = 3001, repo, eventBus, queue, worker, tokenManager } = options;
+  const codexCatalog = createCodexCatalog(options.refreshCodexCatalog);
   const taskLimiter = options.taskLimiter ?? new RateLimiter({ windowMs: 60_000, maxRequests: 20 });
   const webhookLimiter = options.webhookLimiter ?? new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
 
@@ -1495,38 +1498,22 @@ export function createServer(options: ServerOptions, standby?: Bun.Server<undefi
             }
             return Response.json(result, { headers: CORS_HEADERS });
           }
-          const authModeParam = url.searchParams.get("authMode");
+          const record = !harness || harness === "codex"
+            ? await repo.getAuthSessionRecord("codex", session.sub)
+            : null;
+          const hasApiKey = url.searchParams.get("authMode") === "api_key" ||
+            (harness === "codex" && record?.authMode === "api_key");
+          let models = AVAILABLE_MODELS.filter(m =>
+            (!harness || m.provider === harness) && (hasApiKey || !m.requiresApiKey));
 
-          // Check if an API key is provided by the user for this harness
-          let hasApiKey = authModeParam === "api_key";
-          if (!hasApiKey && harness === "codex") {
-            const dbRecord = await repo.getAuthSessionRecord(harness, session.sub);
-            if (dbRecord?.authMode === "api_key") {
-              hasApiKey = true;
+          if (record?.authMode === "subscription" && !hasApiKey) {
+            const live = await codexCatalog(session.sub, record);
+            // Keep the no-override choice, but never reintroduce hidden models from the static list.
+            if (live) {
+              models = [...live, ...models.filter(m => m.provider !== "codex" || m.id === "codex")];
+            } else {
+              models = models.map(m => m.provider === "codex" && m.id !== "codex" ? { ...m, badge: "Fallback" } : m);
             }
-          }
-
-          let models = harness
-            ? AVAILABLE_MODELS.filter((m) => m.provider === harness)
-            : AVAILABLE_MODELS;
-
-          // If querying codex harness or all models, dynamically prepend detected subscription models
-          if (!harness || harness === "codex") {
-            try {
-              const detectedCodexModels = providerAuthRelay.getAvailableCodexModels();
-              if (detectedCodexModels.length > 0) {
-                const detectedIds = new Set(detectedCodexModels.map((m) => m.id));
-                const remaining = models.filter((m) => !detectedIds.has(m.id));
-                models = [...detectedCodexModels, ...remaining];
-              }
-            } catch {
-              // Ignore detection failure
-            }
-          }
-
-          // If no API key is provided, remove API models and only show subscription models
-          if (!hasApiKey) {
-            models = models.filter((m) => !m.requiresApiKey);
           }
 
           return Response.json({ models }, { headers: CORS_HEADERS });

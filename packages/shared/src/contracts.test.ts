@@ -27,6 +27,14 @@ import {
 } from "./index";
 
 describe("Domain contracts (@cloud-worker/shared)", () => {
+  it("accepts Codex catalog efforts and rejects arbitrary values", () => {
+    const input = { repo: { owner: "x", repo: "y" }, prompt: "hello", model: "gpt-new" };
+    for (const reasoningEffort of ["minimal", "xhigh", "max", "ultra", "persistent"] as const) {
+      expect(CreateTaskInputSchema.parse({ ...input, reasoningEffort }).reasoningEffort).toBe(reasoningEffort);
+    }
+    expect(CreateTaskInputSchema.safeParse({ ...input, reasoningEffort: "unknown" }).success).toBe(false);
+  });
+
   it("keeps Grok Build on its signed-in account and validates its catalog route", () => {
     const input = { harness: "grok-build", repo: { owner: "x", repo: "y" }, prompt: "hello", model: "grok-build/composer-2.5" };
     expect(GrokBuildModelSchema.parse(CreateTaskInputSchema.parse(input).model)).toBe("composer-2.5");

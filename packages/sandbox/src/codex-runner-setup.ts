@@ -12,7 +12,7 @@ import type { SandboxManager } from "./sandbox";
 export const CODEX_RUNNER_DIR = "/home/user/.cloud-worker/codex-runner";
 export const CODEX_RUNNER_SCRIPT = `${CODEX_RUNNER_DIR}/runner.mjs`;
 export const CODEX_THREAD_FILE = "/home/user/.cloud-worker/codex-thread-id";
-export const CODEX_SDK_VERSION = "0.164.0";
+export const CODEX_SDK_VERSION = "0.179.0";
 
 let runnerSourceCache: string | undefined;
 

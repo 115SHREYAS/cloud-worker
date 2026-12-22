@@ -106,15 +106,19 @@ export function T3TaskComposer({
 
   const [harness, setHarness] = useState(() => resolveTaskProvider(defaultModel));
   const [selectedModelId, setSelectedModelId] = useState(() => resolveClaudeModel(defaultModel));
-  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("medium");
+  const [chosenEffort, setChosenEffort] = useState<ReasoningEffort>();
   const [catalog, setCatalog] = useState<{ provider: TaskProvider; models: ModelOption[]; error?: string } | null>(null);
   const [previousDefault, setPreviousDefault] = useState(defaultModel);
   if (previousDefault !== defaultModel) {
     setPreviousDefault(defaultModel);
+    setChosenEffort(undefined);
     setHarness(resolveTaskProvider(defaultModel));
     setSelectedModelId(resolveClaudeModel(defaultModel));
     setCatalog(null);
   }
+
+  // Settings can replace a Codex session without changing the default provider.
+  if (settingsOpen && catalog?.provider === "codex") setCatalog(null);
 
   // Real Branches state
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
@@ -140,7 +144,11 @@ export function T3TaskComposer({
       } catch (error) {
         if (ignore) return;
         if (harness === "codex") {
-          setCatalog({ provider: harness, models: getAvailableModels(harness, defaultAuthMode === "api_key") });
+          const models = getAvailableModels(harness, defaultAuthMode === "api_key");
+          setCatalog({
+            provider: harness,
+            models: models.map(model => model.id === "codex" || model.requiresApiKey ? model : { ...model, badge: "Fallback" }),
+          });
         } else {
           setCatalog({ provider: harness, models: [], error: error instanceof Error ? error.message : "Could not load models." });
         }
@@ -217,6 +225,13 @@ export function T3TaskComposer({
   const selectedModelObj = harnessModels.find((model) => model.id === selectedModelId)
     ?? (harness === "opencode" || harness === "grok-build" || selectedModelId.startsWith("claude-code/") ? undefined : harnessModels[0]);
 
+  const efforts = selectedModelObj?.supportedEfforts;
+  const effortChoices = efforts?.map(value => ({
+    value, label: value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1),
+  })) ?? reasoningOptions;
+  const reasoningEffort = effortChoices.find(choice => choice.value === chosenEffort)?.value
+    ?? selectedModelObj?.defaultEffort ?? "medium";
+
   const filteredRepos = useMemo(() => {
     if (!repoSearch.trim()) return availableRepos;
     const q = repoSearch.toLowerCase().trim();
@@ -244,7 +259,9 @@ export function T3TaskComposer({
       prompt: prompt.trim(),
       mcpServers: taskServers.filter(({ id }) => !excluded.includes(id)).map(({ id, version }) => ({ id, version })),
       model: selectedModelObj.id,
-      reasoningEffort: selectedModelObj.supportsReasoning ? reasoningEffort : undefined,
+      // Only live catalogs can advertise an explicit "none" override.
+      reasoningEffort: selectedModelObj.supportsReasoning && (efforts || reasoningEffort !== "none")
+        ? reasoningEffort : undefined,
     }).catch((err: unknown) => {
       if (err instanceof McpSelectionChangedError) {
         setServers(null);
@@ -457,7 +474,7 @@ export function T3TaskComposer({
                 setHarness(provider);
                 setCatalog(null);
                 setSelectedModelId(provider === resolveTaskProvider(defaultModel) ? resolveClaudeModel(defaultModel) : "");
-                setReasoningEffort("medium");
+                setChosenEffort(undefined);
               }}
             />
             <WorkspaceSelect
@@ -472,7 +489,7 @@ export function T3TaskComposer({
                 const model = harnessModels.find((option) => option.id === id);
                 if (!model) return;
                 setSelectedModelId(model.id);
-                if (model.defaultEffort) setReasoningEffort(model.defaultEffort);
+                setChosenEffort(undefined);
               }}
             />
             {selectedModelObj?.supportsReasoning && (
@@ -480,8 +497,8 @@ export function T3TaskComposer({
                 label="Reasoning effort"
                 className="cw-effort-picker"
                 value={reasoningEffort}
-                choices={reasoningOptions}
-                onChange={setReasoningEffort}
+                choices={effortChoices}
+                onChange={setChosenEffort}
               />
             )}
             <button
