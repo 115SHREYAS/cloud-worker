@@ -549,11 +549,7 @@ export class AgentSession {
     if (this.config.model && this.config.model !== "codex") {
       env.CW_MODEL = this.config.model;
     }
-    if (
-      this.config.reasoningEffort === "low" ||
-      this.config.reasoningEffort === "medium" ||
-      this.config.reasoningEffort === "high"
-    ) {
+    if (this.config.reasoningEffort) {
       env.CW_EFFORT = this.config.reasoningEffort;
     }
     if (this.config.githubToken) {
@@ -734,7 +730,7 @@ export class AgentSession {
         flags.push(`-m "${this.config.model}"`);
       }
 
-      if (this.config.reasoningEffort && this.config.reasoningEffort !== "none") {
+      if (this.config.reasoningEffort) {
         flags.push(`-c 'model_reasoning_effort="${this.config.reasoningEffort}"'`);
       }
 

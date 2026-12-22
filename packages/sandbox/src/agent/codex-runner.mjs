@@ -18,13 +18,13 @@
  *   CW_CONTINUE     "1" to resume the previous thread
  *   CW_CWD          working directory for the agent (default /workspace)
  *   CW_MODEL        model override (optional)
- *   CW_EFFORT       reasoning effort: low | medium | high (optional)
+ *   CW_EFFORT       model-supported reasoning effort (optional)
  *   CODEX_HOME      auth.json location (inherited by the CLI child)
  *   OPENAI_API_KEY  used when the task runs in API-key mode
  */
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
-const CODEX_SDK_VERSION = "0.164.0";
+const CODEX_SDK_VERSION = "0.179.0";
 
 function emit(obj) {
   process.stdout.write("CW1 " + JSON.stringify(obj) + "\n");
